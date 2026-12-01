@@ -458,7 +458,7 @@ function dotLine(vals,labels){const w=220,h=78,n=vals.length,mx=Math.max(1,...va
  ${mx>0&&vals[mi]>0?`<circle cx="${x(mi)}" cy="${y(vals[mi])}" r="6" fill="#1a2531" stroke="#eef3f8" stroke-width="2"/>`:''}
  ${vals.map((v,i)=>`<circle cx="${x(i)}" cy="${y(v)}" r="9" fill="transparent"><title>${labels[i]}: ${naira(v)}</title></circle>`).join('')}</svg>`}
 function gauge(pct,label){const w=220,h=128,cx=110,cy=112,r=80,a0=Math.PI,a=p=>a0+p*Math.PI,pt=(p,rr)=>[cx+rr*Math.cos(a(p)),cy+rr*Math.sin(a(p))];
- const arc=(p1,p2,rr)=>{const[s1,s2]=pt(p1,rr),[e1,e2]=pt(p2,rr);return`M${s1.toFixed(1)},${s2.toFixed(1)} A${rr},${rr} 0 ${p2-p1>.5?1:0} 1 ${e1.toFixed(1)},${e2.toFixed(1)}`};
+ const arc=(p1,p2,rr)=>{const[s1,s2]=pt(p1,rr),[e1,e2]=pt(p2,rr);return`M${s1.toFixed(1)},${s2.toFixed(1)} A${rr},${rr} 0 0 1 ${e1.toFixed(1)},${e2.toFixed(1)}`};
  let ticks='';for(let i=0;i<=40;i++){const p=i/40,[x1,y1]=pt(p,r+10),[x2,y2]=pt(p,r+(i%5?14:17));ticks+=`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(255,255,255,${i%5?.2:.4})" stroke-width="1"/>`}
  const p=pct==null?0:clamp(pct/100,0,1);
  return`<svg class="ch" viewBox="0 0 ${w} ${h}">${ticks}<path d="${arc(0,1,r)}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="12" stroke-linecap="round"/>
@@ -474,7 +474,7 @@ function bars(vals,labels,hi){const w=420,h=150,n=vals.length,mx=Math.max(1,...v
  let g='';const tk=mx<=4?[...Array(mx+1).keys()].map(v=>v/mx):[0,.25,.5,.75,1];tk.forEach(t=>{const y=124-t*104;g+=`<line x1="30" x2="${w}" y1="${y}" y2="${y}" stroke="rgba(255,255,255,.06)"/><text x="0" y="${y+3}" font-size="9" fill="#7f8f9f">${Math.round(mx*t)}</text>`});
  vals.forEach((v,i)=>{const x=30+step*i+step/2-bw/2,bh=Math.max(4,v/mx*104),y=124-bh,isH=i===hi;
   g+=`<g><title>${labels[i]}: ${v} new job${v===1?'':'s'}</title><rect class="grow-y" style="animation-delay:${.04*i}s" x="${x}" y="${y}" width="${bw}" height="${bh}" rx="${bw/2}" fill="${isH?'#8cc8f0':'url(#barw)'}"/><text x="${x+bw/2}" y="142" font-size="9" fill="${isH?'#eef3f8':'#9aabbc'}" text-anchor="middle">${labels[i]}</text>
-  ${isH?`<rect x="${Math.min(x+bw/2-30,w-62)}" y="${y-22}" width="60" height="16" rx="5" fill="#8cc8f0"/><text x="${Math.min(x+bw/2,w-32)}" y="${y-11}" font-size="9" fill="#13202c" text-anchor="middle" font-weight="700">${labels[i]} · ${v}</text>`:''}</g>`});
+  ${isH?`<rect x="${Math.min(x+bw/2-30,w-62)}" y="${Math.min(y-22,2)}" width="60" height="16" rx="5" fill="#8cc8f0"/><text x="${Math.min(x+bw/2,w-32)}" y="${Math.min(y-22,2)+11}" font-size="9" fill="#13202c" text-anchor="middle" font-weight="700">${labels[i]} · ${v}</text>`:''}</g>`});
  return`<svg class="ch" viewBox="0 0 ${w} ${h}" style="margin-top:4px"><defs><linearGradient id="barw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef3f8" stop-opacity=".95"/><stop offset="1" stop-color="#eef3f8" stop-opacity=".25"/></linearGradient></defs>${g}</svg>`}
 
 function dashView(){const J=state.jobs,t=today();
