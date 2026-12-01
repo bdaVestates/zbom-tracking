@@ -13,7 +13,7 @@
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--ink:#eef3f8;--mut:#9aabbc;--line:rgba(255,255,255,.09);--acc:#8cc8f0;--acc2:#d6eaf8;--ok:#3fb08a;--warn:#f0b45c;--bad:#ff8a7d;--glass:rgba(22,31,42,.58);--glass2:rgba(255,255,255,.045);--r:24px;--bgimg:none}
+:root{--ink:#eef3f8;--mut:#9aabbc;--line:rgba(255,255,255,.09);--acc:#8cc8f0;--acc2:#d6eaf8;--ok:#3fb08a;--warn:#f0b45c;--bad:#ff8a7d;--glass:rgba(22,31,42,.50);--glass2:rgba(255,255,255,.045);--r:24px;--bgimg:none}
 *{box-sizing:border-box}
 html{background:#0d1218}
 body{margin:0;font:14px/1.45 Inter,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);min-height:100vh;
@@ -177,10 +177,16 @@ label.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:5
  .row>.btn.sm{flex:none}
 }
 @media(max-width:480px){.tile svg.ch{max-height:120px}.dgrid{grid-template-columns:1fr}.k2 .row{flex-wrap:wrap!important;justify-content:center}}
+#bgv{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;opacity:0;transition:opacity 1.2s ease;pointer-events:none}
+#bgv.on{opacity:1}
+#bgshade{position:fixed;inset:0;z-index:-1;pointer-events:none;display:none;background:linear-gradient(180deg,rgba(9,14,20,.10),rgba(9,14,20,.55)),radial-gradient(1200px 700px at 50% 40%,transparent,rgba(9,14,20,.35))}
+body.vid #bgshade{display:block}
+body.vid{background:transparent}
 </style>
 
 </head>
 <body>
+<video id="bgv" muted loop playsinline preload="auto" poster="bg.jpg" aria-hidden="true"><source src="bg.mp4" type="video/mp4"></video><div id="bgshade"></div>
 <div id="app"></div>
 <div id="modal" class="modal hidden" onclick="if(event.target===this)closeModal()"><div class="box" id="mbox"></div></div>
 <div id="toast"></div>
@@ -422,7 +428,13 @@ function countUp(){document.querySelectorAll('[data-count]').forEach(el=>{const 
 function bindTilt(){if(matchMedia('(hover:none)').matches)return;document.querySelectorAll('.tilt').forEach(el=>{if(el._t)return;el._t=1;if(!el.querySelector('.glare'))el.insertAdjacentHTML('beforeend','<span class="glare"></span>');
  el.addEventListener('pointermove',e=>{const r=el.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;el.style.setProperty('--ry',((x-.5)*6)+'deg');el.style.setProperty('--rx',((.5-y)*6)+'deg');el.style.setProperty('--mx',x*100+'%');el.style.setProperty('--my',y*100+'%')});
  el.addEventListener('pointerleave',()=>{el.style.setProperty('--rx','0deg');el.style.setProperty('--ry','0deg')})})}
-function applyBg(){document.body.style.setProperty('--bgimg',state.settings.bgImage?`url("${state.settings.bgImage}")`:'none')}
+function bgMode(){const S=state.settings;return S.bgMode||(S.bgImage?'photo':'video')}
+function applyBg(){const v=document.getElementById('bgv'),m=bgMode();
+ const vidOk=m==='video'&&v&&!v.dataset.failed;document.body.classList.toggle('vid',!!vidOk);
+ if(v){v.classList.toggle('on',!!vidOk);const still=matchMedia('(prefers-reduced-motion:reduce)').matches||(navigator.connection&&navigator.connection.saveData);
+  if(vidOk&&!still){v.play().catch(()=>{})}else{try{v.pause()}catch(e){}}}
+ document.body.style.setProperty('--bgimg',m==='photo'&&state.settings.bgImage?`url("${state.settings.bgImage}")`:'none');return}
+function _oldApplyBg(){document.body.style.setProperty('--bgimg',state.settings.bgImage?`url("${state.settings.bgImage}")`:'none')}
 function render(){if(state.track)return;applyBg();if(!state.me)return renderLogin();const v=state.view;
  const fresh=state._lv!==v+state.jobId;state._lv=v+state.jobId;$('#app').innerHTML=`<div class="shell">${header()}<main class="${fresh?'anim':''}">${v==='dash'?dashView():v==='jobs'?jobsView():v==='job'?jobView():v==='comm'?commView():v==='gantt'?ganttView():settingsView()}</main></div></div>`;
  if(fresh)countUp();bindTilt();
@@ -466,7 +478,7 @@ function bars(vals,labels,hi){const w=420,h=150,n=vals.length,mx=Math.max(1,...v
  return`<svg class="ch" viewBox="0 0 ${w} ${h}" style="margin-top:4px"><defs><linearGradient id="barw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef3f8" stop-opacity=".95"/><stop offset="1" stop-color="#eef3f8" stop-opacity=".25"/></linearGradient></defs>${g}</svg>`}
 
 function dashView(){const J=state.jobs,t=today();
- if(!J.length)return`<div class="card empty"><h1>No jobs yet</h1><p>Add your first walk-in client to start tracking.</p><div class="row" style="justify-content:center"><button class="btn" onclick="jobForm()">+ New walk-in</button>${DB.mode==='demo'?`<button class="btn sec" onclick="loadSamples()">Load sample jobs</button>`:''}</div></div>`;
+ if(!J.length)return`<div class="card empty"><h1>No jobs yet</h1><p>Add your first walk-in client to start tracking.</p><div class="row" style="justify-content:center"><button class="btn" onclick="jobForm()">+ New walk-in</button>${DB.mode==='demo'?`<button class="btn sec" onclick="loadSamples()">Load sample jobs</button>`:isAdmin()?`<button class="btn sec" onclick="go('settings')">Import demo data</button>`:''}</div></div>`;
  const startOf=j=>(j.log&&j.log[0]&&j.log[0].date)||(j.createdAt||'').slice(0,10);
  const active=J.filter(j=>j.stage<I.done);
  // weekly new jobs (12 wks)
@@ -593,7 +605,8 @@ function commView(){const J=state.jobs.filter(j=>+j.data.quoteFinal);const rows=
  <td>${isAdmin()&&r.status==='Earned'?`<button class="btn sm" onclick="markPaid('${r.j.id}')">Mark paid</button>`:''}</td></tr>`).join('')}</table></div>`}
 async function markPaid(id){const j=state.jobs.find(x=>x.id===id);j.commissionPaid=today();await saveJob(j);toast('Commission marked as paid')}
 
-function settingsView(){const S=state.settings;const n=(k,l,h)=>`<div><label>${l}</label><input type="number" id="s_${k}" value="${esc(S[k])}">${h?`<div class="sm mut">${h}</div>`:''}</div>`;
+function settingsView(){return settingsBase()+demoCard()}
+function settingsBase(){const S=state.settings;const n=(k,l,h)=>`<div><label>${l}</label><input type="number" id="s_${k}" value="${esc(S[k])}">${h?`<div class="sm mut">${h}</div>`:''}</div>`;
  return`<h1>Settings</h1><div class="two" style="margin-top:12px"><div class="card"><h2>Timelines & rules</h2><div class="grid" style="grid-template-columns:1fr 1fr">
  ${n('prodDays','Production (days)','From HQ approval')}${n('seaDays','Sea freight (days)','8 weeks = 56')}${n('airDays','Air freight (days)')}${n('installDays','Default installation (days)','Varies by product — set per job')}
  ${n('checkDays','Arrival → installation start (days)','Used for timeline forecasts')}${n('staleDays','Flag sales jobs idle after (days)')}${n('updateEvery','Client update due every (days)')}${n('commissionRate','Commission rate (%)')}${n('downPct','Suggested down payment (%)')}</div>
@@ -601,10 +614,11 @@ function settingsView(){const S=state.settings;const n=(k,l,h)=>`<div><label>${l
  <div style="margin-top:14px"><button class="btn" onclick="saveSettings()">Save settings</button></div></div>
  <div class="card"><h2>Team</h2><p class="sm mut">${DB.mode==='fb'?'Client managers create their own account on the sign-in page. Make someone an admin here.':'Demo mode: anyone who signs in on this browser appears here.'}</p>
  <table>${state.users.map(u=>`<tr><td><b>${esc(u.name)}</b><div class="sm mut">${esc(u.email||'')}</div></td><td><select onchange="setRole('${u.id}',this.value)" ${u.id===state.me.uid?'disabled':''}><option value="manager" ${u.role!=='admin'?'selected':''}>Client manager</option><option value="admin" ${u.role==='admin'?'selected':''}>Admin</option></select></td></tr>`).join('')}</table>
- <h3>Background photo</h3><p class="sm mut" style="margin-top:0">Shows behind the glass panels for everyone (e.g. a showroom or kitchen photo).</p><div class="row"><label class="btn sec sm" style="margin:0;color:var(--ink)">Upload photo<input type="file" accept="image/*" hidden onchange="setBg(this)"></label>${S.bgImage?`<button class="btn bad sm" onclick="setBg(null)">Remove</button>`:''}</div>
+ <h3>Background</h3><div class="chips" style="margin-bottom:10px">${[['video','Animated kitchen'],['photo','My photo'],['plain','Plain']].map(([k,l])=>`<span class="chip ${bgMode()===k?'on':''}" onclick="setBgMode('${k}')">${l}</span>`).join('')}</div><p class="sm mut" style="margin-top:0">Shows behind the glass panels for everyone. Upload a photo (e.g. the showroom) to use “My photo”.</p><div class="row"><label class="btn sec sm" style="margin:0;color:var(--ink)">Upload photo<input type="file" accept="image/*" hidden onchange="setBg(this)"></label>${S.bgImage?`<button class="btn bad sm" onclick="setBg(null)">Remove</button>`:''}</div>
  ${DB.mode==='demo'?`<h3>Demo data</h3><button class="btn bad sm" onclick="if(confirm('Delete ALL data in this browser?')){localStorage.removeItem('${LS}');location.reload()}">Reset everything</button>`:''}</div></div>`}
 async function saveSettings(){const S={...state.settings};for(const k of Object.keys(DEFAULTS)){const el=$('#s_'+k);if(el)S[k]=typeof DEFAULTS[k]==='number'?+el.value:el.value.trim()}state.settings=S;await DB.set('settings','main',S);toast('Settings saved');render()}
-async function setBg(input){const S={...state.settings};if(input){const f=input.files[0];if(!f)return;S.bgImage=await compress(f,1800,.7)}else delete S.bgImage;state.settings=S;await DB.set('settings','main',S);render();toast(input?'Background updated':'Background removed')}
+async function setBgMode(m){if(m==='photo'&&!state.settings.bgImage)return toast('Upload a photo first');state.settings={...state.settings,bgMode:m};await DB.set('settings','main',state.settings);render()}
+async function setBg(input){const S={...state.settings};if(input){const f=input.files[0];if(!f)return;S.bgImage=await compress(f,1800,.7);S.bgMode='photo'}else{delete S.bgImage;S.bgMode='video'}state.settings=S;await DB.set('settings','main',S);render();toast(input?'Background updated':'Background removed')}
 async function setRole(id,role){const u=state.users.find(x=>x.id===id);u.role=role;await DB.set('users',id,u);toast('Role updated')}
 
 /* ======================= GANTT ======================= */
@@ -655,6 +669,68 @@ function ganttView(){const F=state.gf||(state.gf={done:false,zoom:4,sort:'finish
  ${J.length?ganttGrid(J.map(j=>{const ef=estFinish(j),fl=flags(j).filter(f=>f[0]==='bad');return{click:`go('job','${j.id}')`,segs:ganttSegs(j),
   label:`<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(j.client.name)}</div><div class="sm mut" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(STAGES[j.stage]?.n||'Completed')}${ef?' · finish '+fmtD(ef):''}${fl.length?' · <span style="color:var(--bad)">late</span>':''}</div>`}}),F.zoom):'<div class="empty">No ongoing projects.</div>'}
  ${GLEGEND}<p class="sm mut" style="margin:10px 0 0">Bars after the current stage are forecasts from today using your Settings timelines; they firm up as stages are completed. Click a row to open the job.</p></div>`}
+
+/* ======================= DEMO DATA & SHEET IMPORT ======================= */
+async function loadXLSX(){if(window.XLSX)return;await loadScript('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js')}
+function csvRows(text){const out=[];let row=[],f='',q=false;for(let i=0;i<text.length;i++){const c=text[i];
+ if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+ else if(c==='"')q=true;else if(c===','){row.push(f);f=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(f);out.push(row);row=[];f=''}else f+=c}
+ if(f||row.length){row.push(f);out.push(row)}const h=out.shift()||[];return out.filter(r=>r.some(x=>x.trim())).map(r=>Object.fromEntries(h.map((k,i)=>[k,r[i]??''])))}
+function cellDate(v){if(v==null||v==='')return null;if(v instanceof Date)return iso(v);
+ if(typeof v==='number')return new Date(Date.UTC(1899,11,30)+Math.round(v)*864e5).toISOString().slice(0,10);
+ const s=String(v).trim();let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);if(m)return`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+ m=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);if(m){const y=m[3].length===2?'20'+m[3]:m[3];return`${y}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`}
+ const d=new Date(s);return isNaN(d)?null:iso(d)}
+const cellNum=v=>{if(v==null||v==='')return 0;if(typeof v==='number')return v;const n=parseFloat(String(v).replace(/[^\d.\-]/g,''));return isNaN(n)?0:n};
+function rowToJob(r){const keys=Object.keys(r);const g=name=>{const k=keys.find(k=>k.replace(/\*|\(.*?\)/g,'').trim().toLowerCase()===name.toLowerCase());const v=k?r[k]:'';return typeof v==='string'?v.trim():v};
+ const name=String(g('Client name')||'').trim();if(!name)return null;const phone=String(g('Phone')||'').trim();if(!phone)throw new Error('phone is missing');
+ const S=state.settings,walk=cellDate(g('Walk-in date'))||today(),stName=String(g('Current stage')||'').trim().toLowerCase();
+ let target=stName==='completed'?I.done:STAGES.findIndex(s=>s.n.toLowerCase()===stName);if(target<0)throw new Error(`unknown stage "${g('Current stage')}"`);target=Math.max(target,I.showroom);
+ const since=cellDate(g('Date current stage started'))||walk;
+ const tmap={kitchen:'kitchen',wardrobe:'wardrobe',door:'door','other furniture':'other',other:'other'};const items=[];
+ for(const n of [1,2,3]){const t=String(g(`Item ${n} type`)||'').trim().toLowerCase();if(!t)continue;items.push({type:tmap[t]||'other',desc:String(g(`Item ${n} description`)||''),qty:cellNum(g(`Item ${n} qty`))||1})}
+ if(!items.length)items.push({type:'other',desc:'',qty:1});
+ const price=cellNum(g('Agreed price')),paid=cellNum(g('Paid by client')),freight=/^a/i.test(String(g('Freight')||''))?'air':'sea';
+ const hqAmt=cellNum(g('HQ order value')),hqCur=String(g('HQ currency')||'USD').toUpperCase(),hqPaid=cellNum(g('Paid to HQ'));
+ const instDate=cellDate(g('Installation date')),instDays=cellNum(g('Installation days'))||+S.installDays,notes=String(g('Notes')||''),demo=/^y/i.test(String(g('Demo')||''));
+ const mgr=String(g('Client manager')||'').trim(),u=mgr&&state.users.find(x=>(x.name||'').toLowerCase()===mgr.toLowerCase());
+ const job={id:uid(),client:{name,phone,email:String(g('Email')||''),address:String(g('Site address')||''),source:String(g('How they found us')||'Walk-in')},items,
+  managerUid:u?u.id:state.me.uid,managerName:mgr||state.me.name,managerPhone:'',stage:0,stageSince:walk,log:[],data:{},payments:[],hqPayments:[],notes:[],createdAt:new Date().toISOString(),demo,imported:today()};
+ // spread the earlier stage dates backwards from the current-stage start date
+ const gap=k=>{const s=STAGES[k].k;return s==='production'?+S.prodDays:s==='shipping'?(freight==='air'?+S.airDays:+S.seaDays):s==='install'?instDays:STAGES[k].design?5:3};
+ const d=[];if(target>0){d[target-1]=since;for(let k=target-2;k>=0;k--)d[k]=addDays(d[k+1],-gap(k+1));for(let k=0;k<target;k++){if(k<2||d[k]<walk)d[k]=walk;if(k&&d[k]<d[k-1])d[k]=d[k-1]}d[target-1]=since<walk?walk:since}
+ for(let k=0;k<target;k++){const s=STAGES[k].k;let v={};
+  if(s==='quote')v={quoteFinal:price||''};if(s==='deposit')v={depositAmt:paid||'',depositMethod:'Bank transfer'};
+  if(s==='order')v={freight,hqAmount:hqAmt||'',hqCurrency:hqCur};if(s==='check')v={checkResult:'All good'};
+  if(s==='installDate')v={installDate:instDate||addDays(d[k],3),installDays:instDays};
+  if(s==='complete')v={signedBy:name,rating:'5 - Excellent',marketingOk:true};
+  completeStage(job,v,d[k],job.managerName);if(s==='order'&&hqPaid)job.hqPayments.push({date:d[k],amount:hqPaid,note:'Payment to HQ'})}
+ if(target<=I.quote&&price)job.data.quoteFinal=price;job.data.freight=job.data.freight||freight;
+ if(target===I.install)job.stageSince=instDate||since;
+ if(target>=I.done&&paid>sum(job.payments))job.payments.push({date:d[target-1],amount:paid-sum(job.payments),note:'Balance',method:'Bank transfer'});
+ if(notes)job.notes.push({date:since,by:job.managerName,text:notes});
+ return job}
+async function importSheet(input){const f=input.files[0];input.value='';if(!f)return;let rows;toast('Reading sheet…');
+ try{if(/\.csv$/i.test(f.name))rows=csvRows(await f.text());else{await loadXLSX();const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
+  const sn=wb.SheetNames.includes('Jobs')?'Jobs':wb.SheetNames.find(n=>!/how to use|lists/i.test(n));rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{defval:'',raw:true})}}
+ catch(e){return toast('Could not read that file — save it as .xlsx or .csv')}importRows(rows)}
+function importRows(rows){const jobs=[],errs=[];rows.forEach((r,i)=>{try{const j=rowToJob(r);if(j)jobs.push(j)}catch(e){errs.push(`Row ${i+2}: ${e.message}`)}});
+ state.pendingImport=jobs;const by={};jobs.forEach(j=>{const k=j.stage>=I.done?'Completed':STAGES[j.stage].n;by[k]=(by[k]||0)+1});
+ openModal(`<h2>Import ${jobs.length} job${jobs.length===1?'':'s'}?</h2>
+ ${jobs.length?`<table>${Object.entries(by).map(([k,n])=>`<tr><td>${esc(k)}</td><td style="text-align:right"><b>${n}</b></td></tr>`).join('')}</table>`:'<p class="mut">No usable rows found.</p>'}
+ ${jobs.filter(j=>j.demo).length?`<p class="sm mut">${jobs.filter(j=>j.demo).length} marked as demo — you can remove them later in Settings.</p>`:''}
+ ${errs.length?`<div class="note" style="margin-top:10px">Skipped:<br>${errs.map(esc).join('<br>')}</div>`:''}
+ <div class="row" style="margin-top:16px"><span class="sp"></span><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" ${jobs.length?'':'disabled'} onclick="confirmImport()">Import</button></div>`)}
+async function confirmImport(){const jobs=state.pendingImport||[];$('#mbox').innerHTML=`<h2>Importing…</h2><div class="bar"><i id="impbar" style="width:0%"></i></div>`;
+ let n=0;for(const j of jobs){j.updatedAt=new Date().toISOString();await DB.set('jobs',j.id,j);state.photos[j.id]=[];await writeTracking(j);n++;const b=$('#impbar');if(b)b.style.width=(n/jobs.length*100)+'%'}
+ state.pendingImport=null;closeModal();if(DB.mode!=='fb')await refreshJobs();toast(`${n} jobs imported`);go('dash')}
+async function removeDemo(){const J=state.jobs.filter(j=>j.demo);if(!J.length)return;if(!confirm(`Delete all ${J.length} demo jobs? Real jobs are not touched.`))return;
+ for(const j of J){await DB.del('jobs',j.id);await DB.del('tracking',j.id);for(const p of await DB.where('photos','jobId',j.id))await DB.del('photos',p.id)}
+ if(DB.mode!=='fb')await refreshJobs();toast('Demo jobs removed');render()}
+function demoCard(){const n=state.jobs.filter(j=>j.demo).length;
+ return`<div class="card" style="margin-top:16px"><h2>Demo & import</h2><p class="mut" style="margin-top:-6px">Load clients from an Excel or CSV sheet, e.g. the example sheet for a demo. Rows marked Demo = Y can be removed in one click afterwards.</p>
+ <div class="row"><a class="btn sec sm" href="zbom-demo-data.xlsx" download>Download example sheet</a><label class="btn sm" style="margin:0;color:#13202c">Import from sheet<input type="file" accept=".xlsx,.xls,.csv" hidden onchange="importSheet(this)"></label>
+ ${n?`<button class="btn bad sm" onclick="removeDemo()">Remove ${n} demo job${n===1?'':'s'}</button>`:''}</div></div>`}
 
 /* ======================= ACTIONS ======================= */
 function jobForm(id){const j=id?state.jobs.find(x=>x.id===id):null;const c=j?j.client:{};state.formItems=JSON.parse(JSON.stringify(j?j.items:[{type:'kitchen',desc:'',qty:1}]));
@@ -769,7 +845,7 @@ async function resetPw(){const e=$('#l_email').value.trim();if(!e)return toast('
 async function logout(){if(DB.mode==='fb'){if(unsub)unsub();await auth.signOut()}else{localStorage.removeItem(LS+'.me');state.me=null;state.jobs=[];render()}}
 
 /* ======================= CLIENT TRACKING PAGE ======================= */
-async function renderTrack(){const t=state.track;const job={...t,data:t.data||{},items:t.items||[],client:t.client||{}};state.settings={...DEFAULTS,...(t.settings||{})};
+async function renderTrack(){const t=state.track;setTimeout(applyBg,0);const job={...t,data:t.data||{},items:t.items||[],client:t.client||{}};state.settings={...DEFAULTS,...(t.settings||{})};
  const groups=[['Design',I.quote],['Order confirmed',I.production],['Production',I.shipping],['Shipping',I.check],['Arrival & check',I.install],['Installation',I.done],['Complete',I.done+1]];
  let prev=0;const steps=groups.map(([l,end])=>{const c=job.stage>=end?'d':job.stage>=prev?'c':'';prev=end;return`<div class="${c}">${l}</div>`}).join('');
  $('#app').innerHTML=`<main style="max-width:780px;margin:0 auto"><div class="brand" style="padding:6px 0 26px"><div class="mk">Z</div><div>Zbom Home<small>Order tracking</small></div></div>
@@ -779,6 +855,7 @@ async function renderTrack(){const t=state.track;const job={...t,data:t.data||{}
  <p class="sm mut" style="margin-top:14px">Questions? Contact your client manager${t.managerName?`, <b>${esc(t.managerName)}</b>`:''}${t.managerPhone?` on <a href="tel:${esc(t.managerPhone)}">${esc(t.managerPhone)}</a>`:''}. Last updated ${fmtD((t.updatedAt||'').slice(0,10))}.</p></main>`}
 
 /* ======================= START ======================= */
+document.querySelector('#bgv source')?.addEventListener('error',()=>{const v=document.getElementById('bgv');v.dataset.failed=1;applyBg()});
 (async function start(){const tid=new URLSearchParams(location.search).get('track');
  try{if(DB.mode==='fb')await initFirebase();else local.load()}catch(e){$('#app').innerHTML='<div class="card login">Could not connect to Firebase. Check your internet connection and config.</div>';return}
  if(tid){const t=await DB.get('tracking',tid).catch(()=>null);if(!t||t.stage==null){$('#app').innerHTML='<main><div class="card empty"><h1>Tracking link not found</h1><p>Please contact your Zbom Home client manager.</p></div></main>';return}state.track=t;return renderTrack()}
