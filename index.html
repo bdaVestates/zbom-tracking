@@ -6,33 +6,10 @@
 <title>Zbom Home · Client Tracker</title>
 <!--
   ZBOM HOME CLIENT TRACKER
-  ------------------------
-  Runs in DEMO MODE (data saved in this browser only) until you paste your Firebase config below.
-
-  To go live (shared across all client managers):
-  1. Firebase console → create/choose project → add a Web app → copy the config into FIREBASE_CONFIG.
-  2. Build → Authentication → enable Email/Password.
-  3. Build → Firestore Database → create, then paste these rules:
-
-     rules_version = '2';
-     service cloud.firestore {
-       match /databases/{db}/documents {
-         function signedIn() { return request.auth != null; }
-         function isAdmin() { return signedIn() &&
-           get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role == 'admin'; }
-         match /users/{uid}    { allow read: if signedIn();
-                                 allow create: if request.auth.uid == uid && request.resource.data.role == 'manager'
-                                                || isAdmin();
-                                 allow update, delete: if isAdmin(); }
-         match /jobs/{id}      { allow read, write: if signedIn(); }
-         match /photos/{id}    { allow read, write: if signedIn(); }
-         match /settings/{id}  { allow read: if signedIn(); allow write: if isAdmin(); }
-         match /tracking/{id}  { allow get: if true; allow list: if false; allow write: if signedIn(); }
-       }
-     }
-  4. Put your own email in ADMIN_EMAILS (first admin). Create your account, then in Firestore set
-     users/<your uid>.role = "admin" once (the rules only let new sign-ups be "manager").
-  5. Host this file on GitHub Pages (or any static host) and share the link with client managers.
+  Firebase project: zbom-tracker (Firestore in europe-west2, Email/Password sign-in,
+  authorized domain bdavestates.github.io, security rules published 1 Dec 2026).
+  bda@vestatesng.com becomes admin automatically on first sign-up; everyone else signs up as a client manager.
+  Host this file as index.html on GitHub Pages.
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -209,8 +186,15 @@ label.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:5
 <div id="toast"></div>
 <script>
 /* ======================= CONFIG ======================= */
-const FIREBASE_CONFIG = null;   // e.g. {apiKey:"...", authDomain:"...", projectId:"...", storageBucket:"...", messagingSenderId:"...", appId:"..."}
-const ADMIN_EMAILS = [];        // e.g. ["tolu@zbomhome.com"]
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCy7CfVYtYscrfLHvObK1VXX__S629dwEg",
+  authDomain: "zbom-tracker.firebaseapp.com",
+  projectId: "zbom-tracker",
+  storageBucket: "zbom-tracker.firebasestorage.app",
+  messagingSenderId: "906901986337",
+  appId: "1:906901986337:web:2b0e79fcf8bdb7d0c1d760"
+};   // e.g. {apiKey:"...", authDomain:"...", projectId:"...", storageBucket:"...", messagingSenderId:"...", appId:"..."}
+const ADMIN_EMAILS = ["bda@vestatesng.com"];        // e.g. ["tolu@zbomhome.com"]
 
 const DEFAULTS = {prodDays:30, seaDays:56, airDays:14, installDays:7, staleDays:14, updateEvery:7,
   commissionRate:5, downPct:70, checkDays:7, marketingEmail:'', marketingPhone:''};
