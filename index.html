@@ -256,6 +256,7 @@ let db=null,auth=null;
 const DB={mode:FIREBASE_CONFIG?'fb':'demo',
  async get(c,id){if(this.mode==='fb'){const s=await db.collection(c).doc(id).get();return s.exists?{id:s.id,...s.data()}:null}const o=local.d[c][id];return o?{id,...o}:null},
  async set(c,id,o){const x=JSON.parse(JSON.stringify(o));delete x.id;if(this.mode==='fb')return db.collection(c).doc(id).set(x);local.d[c][id]=x;local.save()},
+ async merge(c,id,o){const x=JSON.parse(JSON.stringify(o));delete x.id;if(this.mode==='fb')return db.collection(c).doc(id).set(x,{merge:true});local.d[c][id]={...(local.d[c][id]||{}),...x};local.save()},
  async del(c,id){if(this.mode==='fb')return db.collection(c).doc(id).delete();delete local.d[c][id];local.save()},
  async where(c,f,v){if(this.mode==='fb')return(await db.collection(c).where(f,'==',v).get()).docs.map(d=>({id:d.id,...d.data()}));return Object.entries(local.d[c]).filter(([,o])=>o[f]===v).map(([id,o])=>({id,...o}))},
  async all(c){if(this.mode==='fb')return(await db.collection(c).get()).docs.map(d=>({id:d.id,...d.data()}));return Object.entries(local.d[c]).map(([id,o])=>({id,...o}))}
@@ -330,7 +331,7 @@ async function saveJob(job){job.updatedAt=new Date().toISOString();await DB.set(
 async function loadPhotos(id){state.photos[id]=(await DB.where('photos','jobId',id)).sort((a,b)=>(a.ts||0)-(b.ts||0))}
 async function writeTracking(job){if(!state.photos[job.id])await loadPhotos(job.id);const d=job.data||{},S=state.settings,money=S.clientShowMoney!==false;
  const full=(job.client.name||'').trim(),first=full.split(/\s+/).filter(w=>!/\.$/.test(w))[0]||full;
- await DB.set('tracking',job.id,{client:{name:full,first,address:job.client.address||'',phone:job.client.phone||''},items:job.items,stage:job.stage,stageSince:job.stageSince,
+ await DB.merge('tracking',job.id,{client:{name:full,first,address:job.client.address||'',phone:job.client.phone||''},items:job.items,stage:job.stage,stageSince:job.stageSince,
   log:(job.log||[]).map(l=>({stage:l.stage,date:l.date})),
   data:{prodStart:d.prodStart,shipStart:d.shipStart,arrived:d.arrived,installDate:d.installDate,installDays:d.installDays,freight:d.freight,completedOn:d.completedOn,prodDelay:d.prodDelay,shipDelay:d.shipDelay,installDelay:d.installDelay,
    quoteFinal:money?d.quoteFinal:'',design1:d.design1||'',design2:d.design2||'',design3:d.design3||''},
@@ -338,7 +339,7 @@ async function writeTracking(job){if(!state.photos[job.id])await loadPhotos(job.
   invoices:money?(job.invoices||[]).map(v=>({no:v.no,date:v.date,due:v.due,type:v.type,amount:v.amount,note:v.note||'',status:v.status,paidOn:v.paidOn||'',paidAmount:v.paidAmount||0})):[],money,
   settings:{prodDays:S.prodDays,seaDays:S.seaDays,airDays:S.airDays,installDays:S.installDays,checkDays:S.checkDays,downPct:S.downPct,companyAddress:S.companyAddress,companyPhone:S.companyPhone,companyEmail:S.companyEmail,
    bankName:S.bankName,bankAccountName:S.bankAccountName,bankAccountNumber:S.bankAccountNumber,bgMode:S.bgMode==='photo'?'video':S.bgMode},
-  managerName:job.managerName,managerPhone:job.managerPhone||'',clientUids:job.clientUids||[],
+  managerName:job.managerName,managerPhone:job.managerPhone||'',
   photos:(state.photos[job.id]||[]).filter(p=>p.kind==='production').slice(-5).map(p=>p.data),updatedAt:new Date().toISOString()})}
 async function refreshAllTracking(){const J=state.jobs;toast(`Updating ${J.length} client dashboards…`);for(const j of J){await writeTracking(j)}toast('Client dashboards updated')}
 async function boot(){if(state.me&&state.me.role==='client')return clientBoot();const s=await DB.get('settings','main');state.settings={...DEFAULTS,...(s||{})};if(s&&s.groupRate==null&&+s.commissionRate===5)state.settings.commissionRate=2.5;state.users=await DB.all('users');listenJobs();render()}
@@ -861,37 +862,53 @@ ${bank}${iv.note?`<div class="note"><b>Note:</b> ${esc(iv.note)}</div>`:''}</div
 <div class="bar"><a class="w2" target="_blank" href="https://wa.me/${waNum(c.phone)}?text=${encodeURIComponent(wa)}">Send on WhatsApp</a><button class="p" onclick="window.print()">Print / Save as PDF</button></div></body></html>`}
 function openInvoice(i){const job=curJob();const w=window.open('','_blank');if(!w)return toast('Allow pop-ups to open the invoice');w.document.open();w.document.write(invoiceHTML(job,i));w.document.close()}
 
-/* ======================= CLIENT LOGINS ======================= */
+/* ======================= CLIENT LOGINS (invite: client sets own password) ======================= */
 const CLIENT_DOMAIN='clients.zbomhome.ng';
 function authEmail(u){u=String(u||'').trim();if(u.includes('@'))return u.toLowerCase();const m=u.match(/^(.*?)(?:-(\d{1,2}))?$/);return waNum(m[1])+(m[2]?'-'+m[2]:'')+'@'+CLIENT_DOMAIN}
-function genPw(){const a='ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';const r=crypto.getRandomValues(new Uint8Array(8));return'Zb-'+Array.from(r,b=>a[b%a.length]).join('')}
 const siteLink=()=>location.origin+location.pathname;
-function clientLoginBlock(job){const L=job.clientLogin;
- return`<h3>Client login</h3>${L?`<p class="sm" style="margin:0">Username <b>${esc(L.username)}</b> · created ${fmtD(L.createdAt)} by ${esc(L.by)}</p><p class="sm mut" style="margin:4px 0 0">Forgotten password? Create a new login — the old one stops working.</p>
- <button class="btn sec sm" style="margin-top:8px" onclick="createClientLogin()">Create new login</button>`
- :`<p class="sm mut" style="margin:0">The client can sign in to see their dashboard, invoices and receipts.</p><button class="btn sm" style="margin-top:8px" onclick="createClientLogin()">Create client login</button>`}`}
-async function createClientLogin(){const job=curJob(),c=job.client;const n=job.clientLogin?(+job.clientLogin.n||1)+1:1;
- let user=(c.phone||'').replace(/\s/g,'');if(!user&&c.email)user=c.email.trim().toLowerCase();if(!user)return toast('Add the client’s phone number first (Edit)');
- if(n>1){if(user.includes('@')){const[a,b]=user.split('@');user=`${a}+${n}@${b}`}else user=`${user}-${n}`}
- if(job.clientLogin&&!confirm(`Create a new login for ${c.name}? Their current login (${job.clientLogin.username}) will stop working.`))return;
- const pw=genPw(),email=authEmail(user);let cuid;toast('Creating login…');
- try{if(DB.mode==='fb'){const sec=firebase.apps.find(a=>a.name==='clientmaker')||firebase.initializeApp(FIREBASE_CONFIG,'clientmaker');
-   const cred=await sec.auth().createUserWithEmailAndPassword(email,pw);cuid=cred.user.uid;
-   await sec.firestore().collection('users').doc(cuid).set({name:c.name,role:'client',email,username:user,jobId:job.id});await sec.auth().signOut()}
-  else{cuid='client-'+uid();local.d.users[cuid]={name:c.name,role:'client',email,username:user,pw,jobId:job.id};local.save()}}
- catch(e){return toast(e.code==='auth/email-already-in-use'?'That username already has a login — try “Create new login”.':(e.message||'Could not create login').replace('Firebase: ',''))}
- job.clientUids=[cuid];job.clientLogin={username:user,createdAt:today(),by:state.me.name,n};job.notes=job.notes||[];job.notes.push({date:today(),by:state.me.name,text:`Client login created (${user})`});
- await saveJob(job);showClientCreds(user,pw)}
-function showClientCreds(user,pw){const job=curJob(),c=job.client;
- const msg=`Hello ${c.name},\n\nYou can now follow your Zbom Home order online — progress, timeline, invoices and receipts.\n\nLink: ${siteLink()}\nChoose “Client”, then sign in with:\nUsername: ${user}\nPassword: ${pw}\n\nYou can change your password after signing in.\n\n${job.managerName}\nZbom Home`;
- openModal(`<h2>Client login created</h2><p class="mut">Share these with ${esc(c.name)}. The password is shown only now.</p>
- <div class="note" style="font-size:14px;line-height:1.9">Link: <b>${esc(siteLink())}</b><br>Username: <b>${esc(user)}</b><br>Password: <b style="font-family:monospace;font-size:16px">${esc(pw)}</b></div>
- <div class="row" style="margin-top:14px"><button class="btn sec" onclick="closeModal()">Done</button><span class="sp"></span><button class="btn sec" onclick="navigator.clipboard?.writeText(${esc(JSON.stringify(msg))});toast('Copied')">Copy</button>
+const inviteLink=job=>siteLink()+'?invite='+job.id;
+state.trk={};
+async function loadTrk(id){state.trk[id]=await DB.get('tracking',id).catch(()=>null)||{};return state.trk[id]}
+function clientLoginBlock(job){const L=job.clientLogin,t=state.trk[job.id];if(L&&t===undefined){loadTrk(job.id).then(()=>{if(state.view==='job'&&state.jobId===job.id)render()})}
+ const claimed=t&&t.inviteClaimedAt&&!t.inviteOpen;
+ return`<h3>Client login</h3>${!L?`<p class="sm mut" style="margin:0">Send the client an invite link. They choose their own password and can then sign in to see their dashboard, invoices and receipts.</p><button class="btn sm" style="margin-top:8px" onclick="inviteClient()">Invite client to log in</button>`
+ :claimed?`<p class="sm" style="margin:0">✅ Active · username <b>${esc(L.username)}</b> · set up ${fmtD(t.inviteClaimedAt.slice(0,10))}</p><p class="sm mut" style="margin:4px 0 0">Forgot password? Send a new invite — the old login stops working.</p><button class="btn sec sm" style="margin-top:8px" onclick="inviteClient()">Send new invite</button>`
+ :`<p class="sm" style="margin:0">⏳ Invite sent ${fmtD(L.invitedAt)} · username <b>${esc(L.username)}</b> · waiting for the client to set a password</p><div class="row" style="margin-top:8px"><button class="btn sec sm" onclick="showInvite()">Resend invite</button></div>`}`}
+async function inviteClient(){const job=curJob(),c=job.client,t=await loadTrk(job.id);const claimed=!!(t&&t.inviteClaimedAt);
+ if(claimed&&!confirm(`Send ${c.name} a new invite? Their current login (${job.clientLogin.username}) will stop working.`))return;
+ let base=(c.phone||'').replace(/\s/g,'');if(!base&&c.email)base=c.email.trim().toLowerCase();if(!base)return toast('Add the client’s phone number first (Edit)');
+ const n=job.clientLogin?(claimed?(+job.clientLogin.n||1)+1:(+job.clientLogin.n||1)):1;
+ let user=base;if(n>1){if(base.includes('@')){const[a,b]=base.split('@');user=`${a}+${n}@${b}`}else user=`${base}-${n}`}
+ job.clientLogin={username:user,invitedAt:today(),by:state.me.name,n};job.clientUids=[];
+ job.notes=job.notes||[];job.notes.push({date:today(),by:state.me.name,text:`Client login invite sent (${user})`});
+ await saveJob(job);await DB.merge('tracking',job.id,{clientUids:[],inviteOpen:true,inviteUser:user,inviteClaimedAt:''});state.trk[job.id]=null;await loadTrk(job.id);render();showInvite()}
+function showInvite(){const job=curJob(),c=job.client,L=job.clientLogin;
+ const msg=`Hello ${c.name},\n\nYou can now follow your Zbom Home order online: progress, timeline, invoices and receipts.\n\nTap this link to create your password:\n${inviteLink(job)}\n\nYour username is: ${L.username}\nAfter that, sign in any time at ${siteLink()} (choose “Client”).\n\n${job.managerName}\nZbom Home`;
+ openModal(`<h2>Invite ${esc(c.name)}</h2><p class="mut">The client opens this link and chooses their own password. Nobody else ever sees it.</p>
+ <div class="note" style="font-size:14px;line-height:1.9">Invite link: <b style="word-break:break-all">${esc(inviteLink(job))}</b><br>Username: <b>${esc(L.username)}</b></div>
+ <div class="row" style="margin-top:14px"><button class="btn sec" onclick="closeModal()">Done</button><span class="sp"></span><button class="btn sec" onclick='navigator.clipboard?.writeText(${JSON.stringify(msg).replace(/'/g,"&#39;")});toast("Copied")'>Copy message</button>
  ${c.phone?`<a class="btn ok" target="_blank" href="https://wa.me/${waNum(c.phone)}?text=${encodeURIComponent(msg)}">Send on WhatsApp</a>`:''}</div>`)}
+/* invite page (client side) */
+function renderInvite(id,t){applyBg();const open=t&&t.inviteOpen&&t.inviteUser;const first=(t&&t.client&&(t.client.first||t.client.name))||'';
+ $('#app').innerHTML=`<div class="login"><div class="card"><div class="brand" style="padding:0 0 10px"><div class="mk">Z</div><div>Zbom Home<small>Client dashboard</small></div></div>
+ ${open?`<h2 style="margin:6px 0 4px">Welcome${first?', '+esc(first):''} 👋</h2><p class="mut">Create a password to follow your order${t.items?': '+esc(itemsText(t.items)):''}.</p>
+ <label>Your username</label><input value="${esc(t.inviteUser)}" disabled><label>Choose a password</label><input id="iv_p1" type="password" placeholder="At least 6 characters"><label>Type it again</label><input id="iv_p2" type="password" onkeydown="if(event.key==='Enter')claimInvite('${id}')">
+ <button class="btn acc" style="width:100%;margin-top:14px" onclick="claimInvite('${id}')">Create my login</button>`
+ :`<h2 style="margin:6px 0 4px">This invite has already been used</h2><p class="mut">If you set up your login, sign in with your phone number and password. Otherwise, ask your client manager for a new invite.</p><a class="btn acc" style="width:100%;margin-top:10px;justify-content:center" href="${siteLink()}?client=1">Go to sign in</a>`}</div></div>`}
+async function claimInvite(id){const a=$('#iv_p1').value,b=$('#iv_p2').value;if(a.length<6)return toast('Use at least 6 characters');if(a!==b)return toast('The passwords don’t match');
+ const t=await DB.get('tracking',id);if(!t||!t.inviteOpen)return renderInvite(id,t);const email=authEmail(t.inviteUser);let cuid;toast('Setting up…');
+ try{if(DB.mode==='fb'){let cred;try{cred=await auth.createUserWithEmailAndPassword(email,a)}catch(e){if(e.code==='auth/email-already-in-use')cred=await auth.signInWithEmailAndPassword(email,a);else throw e}
+   cuid=cred.user.uid;await db.collection('users').doc(cuid).set({name:t.client.name||'',role:'client',email,username:t.inviteUser},{merge:true}).catch(()=>{})}
+  else{const hit=Object.entries(local.d.users).find(([,o])=>o.role==='client'&&o.email===email);if(hit&&hit[1].pw!==a)throw{code:'auth/wrong-password'};cuid=hit?hit[0]:'client-'+uid();local.d.users[cuid]={name:t.client.name||'',role:'client',email,username:t.inviteUser,pw:a};local.save()}
+  await DB.merge('tracking',id,{clientUids:[cuid],inviteOpen:false,inviteClaimedAt:new Date().toISOString()})}
+ catch(e){return toast(e.code==='auth/wrong-password'||e.code==='auth/invalid-credential'?'An account with this username already exists — use its password, or ask for a new invite.':(e.message||'Could not set up your login').replace('Firebase: ',''))}
+ state.me={uid:cuid,name:t.client.name||'',role:'client'};if(DB.mode!=='fb')localStorage.setItem(LS+'.me',JSON.stringify(state.me));history.replaceState(null,'',siteLink());toast('Your login is ready');clientBoot()}
 async function clientLogin(){const u=$('#c_user').value.trim(),p=$('#c_pass').value;if(!u||!p)return toast('Enter your username and password');
  if(DB.mode==='fb'){try{await auth.signInWithEmailAndPassword(authEmail(u),p)}catch(e){toast('Wrong username or password')}return}
  const e=authEmail(u),hit=Object.entries(local.d.users).find(([,o])=>o.role==='client'&&o.email===e&&o.pw===p);if(!hit)return toast('Wrong username or password');
  const me={uid:hit[0],name:hit[1].name,role:'client'};localStorage.setItem(LS+'.me',JSON.stringify(me));state.me=me;clientBoot()}
+async function clientResetPw(){const u=($('#c_user').value||'').trim();if(!u.includes('@'))return toast('Ask your client manager to send you a new invite link');
+ try{await auth.sendPasswordResetEmail(u);toast('Password reset email sent')}catch(e){toast('Could not send reset email')}}
 async function clientBoot(){let docs=[];try{if(DB.mode==='fb')docs=(await db.collection('tracking').where('clientUids','array-contains',state.me.uid).get()).docs.map(d=>({id:d.id,...d.data()}));
  else docs=Object.entries(local.d.tracking).filter(([,o])=>(o.clientUids||[]).includes(state.me.uid)).map(([id,o])=>({id,...o}))}catch(e){docs=[]}
  state.clientTracks=docs;if(docs.length===1){state.track=docs[0];return renderTrack()}
@@ -1004,7 +1021,7 @@ async function loadSamples(){const me=state.me;const mk=(name,phone,items,target
 function renderLogin(){const demo=DB.mode==='demo';
  $('#app').innerHTML=`<div class="login"><div class="card"><div class="brand" style="padding:0 0 10px"><div class="mk">Z</div><div>Zbom Home<small>Client Tracker</small></div></div><div class="chips" style="margin:4px 0 6px"><span class="chip ${state.loginAs!=='client'?'on':''}" onclick="state.loginAs='staff';renderLogin()">Staff</span><span class="chip ${state.loginAs==='client'?'on':''}" onclick="state.loginAs='client';renderLogin()">Client</span></div>
  ${state.loginAs==='client'?`<p class="mut">Sign in to follow your order, timeline, invoices and receipts.</p><label>Phone number or email</label><input id="c_user" placeholder="e.g. 08031234567"><label>Password</label><input id="c_pass" type="password" onkeydown="if(event.key==='Enter')clientLogin()">
- <button class="btn acc" style="width:100%;margin-top:14px" onclick="clientLogin()">Sign in</button><p class="sm mut" style="text-align:center">Your client manager gives you your login details.</p>`:`<p class="mut">Client journey, orders, production, shipping, installation & commission.</p>
+ <button class="btn acc" style="width:100%;margin-top:14px" onclick="clientLogin()">Sign in</button><p class="sm mut" style="text-align:center">First time? Use the invite link your client manager sent you. · <a href="#" onclick="clientResetPw();return false">Forgot password</a></p>`:`<p class="mut">Client journey, orders, production, shipping, installation & commission.</p>
  ${demo?`<div class="note">Demo mode — data is saved in this browser only. Add your Firebase config in the file to share it across the team.</div>
  <label>Your name</label><input id="l_name" placeholder="e.g. Tolu"><label>Role</label><select id="l_role"><option value="admin">Admin</option><option value="manager">Client manager</option></select>
  <button class="btn acc" style="width:100%;margin-top:14px" onclick="demoLogin()">Enter</button>`
@@ -1016,7 +1033,7 @@ async function demoLogin(){const n=$('#l_name').value.trim();if(!n)return toast(
 let pendingName='';
 async function fbLogin(){const e=$('#l_email').value.trim(),p=$('#l_pass').value;try{if(state.authMode==='up'){pendingName=$('#l_name').value.trim();if(!pendingName)return toast('Enter your name');await auth.createUserWithEmailAndPassword(e,p)}else await auth.signInWithEmailAndPassword(e,p)}catch(err){toast(err.message.replace('Firebase: ',''))}}
 async function resetPw(){const e=$('#l_email').value.trim();if(!e)return toast('Enter your email first');try{await auth.sendPasswordResetEmail(e);toast('Reset email sent')}catch(err){toast(err.message)}}
-async function logout(){state.track=null;state.clientTracks=null;if(DB.mode==='fb'){if(unsub)unsub();await auth.signOut()}else{localStorage.removeItem(LS+'.me');state.me=null;state.jobs=[];render()}}
+async function logout(){state.track=null;state.clientTracks=null;if(DB.mode==='fb'){if(unsub)unsub();await auth.signOut();if(state.inviteMode)location.href=siteLink()+'?client=1'}else{localStorage.removeItem(LS+'.me');state.me=null;state.jobs=[];render()}}
 
 /* ======================= CLIENT TRACKING PAGE ======================= */
 function trackJob(){const t=state.track;return{...t,data:t.data||{},items:t.items||[],client:t.client||{},log:t.log||[],payments:t.payments||[],invoices:t.invoices||[]}}
@@ -1063,6 +1080,8 @@ async function renderTrack(){const t=state.track;state.settings={...DEFAULTS,...
 document.querySelector('#bgv source')?.addEventListener('error',()=>{const v=document.getElementById('bgv');v.dataset.failed=1;applyBg()});
 (async function start(){const tid=new URLSearchParams(location.search).get('track');
  try{if(DB.mode==='fb')await initFirebase();else local.load()}catch(e){$('#app').innerHTML='<div class="card login">Could not connect to Firebase. Check your internet connection and config.</div>';return}
+ const inv=new URLSearchParams(location.search).get('invite');if(new URLSearchParams(location.search).get('client'))state.loginAs='client';
+ if(inv){state.inviteMode=true;const t=await DB.get('tracking',inv).catch(()=>null);return renderInvite(inv,t)}
  if(tid){const t=await DB.get('tracking',tid).catch(()=>null);if(!t||t.stage==null){$('#app').innerHTML='<main><div class="card empty"><h1>Tracking link not found</h1><p>Please contact your Zbom Home client manager.</p></div></main>';return}state.track=t;return renderTrack()}
  if(DB.mode==='fb'){auth.onAuthStateChanged(async u=>{if(!u){state.me=null;state.track=null;return render()}let p=await DB.get('users',u.uid).catch(()=>null);
   if((p&&p.role==='client')||(!p&&u.email.endsWith('@'+CLIENT_DOMAIN))){state.me={uid:u.uid,name:(p&&p.name)||'',role:'client'};return clientBoot()}
