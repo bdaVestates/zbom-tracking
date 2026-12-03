@@ -96,7 +96,7 @@ label.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:5
 .chip{padding:6px 13px;border-radius:99px;border:1px solid var(--line);background:rgba(255,255,255,.06);cursor:pointer;font-size:12px;font-weight:600;color:var(--ink)}
 .chip.on{background:var(--acc2);color:#13202c;border-color:transparent}
 .cstep{display:flex;flex-wrap:wrap;margin:6px 0 16px}
-.cstep div{flex:1;min-width:88px;text-align:center;font-size:11.5px;padding:8px 4px;border-bottom:4px solid rgba(255,255,255,.1);color:var(--mut);font-weight:600}
+.cstep div{flex:1 1 0;min-width:0;text-align:center;font-size:11.5px;padding:8px 4px;border-bottom:4px solid rgba(255,255,255,.1);color:var(--mut);font-weight:600}
 .cstep .d{border-color:var(--ok);color:var(--ink)}.cstep .c{border-color:var(--acc);color:var(--acc)}
 #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--acc2);color:#13202c;font-weight:600;padding:11px 18px;border-radius:99px;opacity:0;transition:.25s;pointer-events:none;z-index:30}
 #toast.show{opacity:1}
@@ -176,7 +176,7 @@ label.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:5
  .topbar>.sp{display:none}.search{max-width:none}.userchip{flex:none}
  .row>.btn.sm{flex:none}
 }
-@media(max-width:480px){.tile svg.ch{max-height:120px}.dgrid{grid-template-columns:1fr}.k2 .row{flex-wrap:wrap!important;justify-content:center}}
+@media(max-width:480px){.cstep div{flex:1 1 33%}.tile svg.ch{max-height:120px}.dgrid{grid-template-columns:1fr}.k2 .row{flex-wrap:wrap!important;justify-content:center}}
 #bgv{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;opacity:0;transition:opacity 1.2s ease;pointer-events:none}
 #bgv.on{opacity:1}
 #bgshade{position:fixed;inset:0;z-index:-1;pointer-events:none;display:none;background:linear-gradient(180deg,rgba(9,14,20,.10),rgba(9,14,20,.55)),radial-gradient(1200px 700px at 50% 40%,transparent,rgba(9,14,20,.35))}
@@ -203,7 +203,7 @@ const FIREBASE_CONFIG = {
 const ADMIN_EMAILS = ["bda@vestatesng.com"];        // e.g. ["tolu@zbomhome.com"]
 
 const DEFAULTS = {prodDays:30, seaDays:56, airDays:14, installDays:7, staleDays:14, updateEvery:7,
-  commissionRate:5, downPct:70, checkDays:7, marketingEmail:'', marketingPhone:''};
+  commissionRate:2.5, groupRate:2.5, downPct:70, checkDays:7, marketingEmail:'', marketingPhone:'', companyAddress:'', companyPhone:'', companyEmail:'', bankName:'', bankAccountName:'', bankAccountNumber:'', clientShowMoney:true};
 
 /* ======================= STAGES ======================= */
 const PHASES = ['Sales & design','Order & production','Delivery & close-out'];
@@ -279,8 +279,9 @@ function plan(job,S=state.settings){const d=job.data||{};
  const installEnd=d.installDate?addDays(d.installDate,installDays):null;
  return{prodDays,shipDays,installDays,prodEnd,arrival,installEnd}}
 function balance(job){const q=+(job.data||{}).quoteFinal||0;return q?q-sum(job.payments):0}
-function commission(job){const rate=job.commissionRate??+state.settings.commissionRate;const amt=(+job.data.quoteFinal||0)*rate/100;
- const status=job.commissionPaid?'Paid':job.stage>=I.done?'Earned':'Pending';return{rate,amt,status}}
+function commission(job){const S=state.settings,q=+job.data.quoteFinal||0,done=job.stage>=I.done;
+ const old5=job.groupRate==null&&+job.commissionRate===5;const rate=old5?2.5:(job.commissionRate??+S.commissionRate),grate=job.groupRate??+(S.groupRate??2.5);
+ return{rate,amt:q*rate/100,status:job.commissionPaid?'Paid':done?'Earned':'Pending',grate,gamt:q*grate/100,gstatus:job.groupPaid?'Paid':done?'Earned':'Pending'}}
 function flags(job){const p=plan(job),t=today(),f=[],st=job.stage,d=job.data||{};
  if(st===I.production&&p.prodEnd&&t>p.prodEnd)f.push(['bad',`Production late ${diffDays(p.prodEnd,t)}d`]);
  if(st===I.shipping&&p.arrival&&t>p.arrival)f.push(['bad',`Shipment overdue ${diffDays(p.arrival,t)}d`]);
@@ -288,6 +289,7 @@ function flags(job){const p=plan(job),t=today(),f=[],st=job.stage,d=job.data||{}
  if(st<I.order&&job.stageSince&&diffDays(job.stageSince,t)>+state.settings.staleDays)f.push(['warn',`No movement in ${diffDays(job.stageSince,t)}d`]);
  if((st===I.production||st===I.shipping)&&diffDays(job.lastUpdate||job.stageSince,t)>=+state.settings.updateEvery)f.push(['warn','Client update due']);
  if(st===I.check&&d.checkResult&&d.checkResult!=='All good')f.push(['bad',d.checkResult]);
+ const odi=(job.invoices||[]).filter(v=>v.status!=='Paid'&&v.due<t);if(odi.length)f.push(['bad',`Invoice overdue (${naira(odi.reduce((a,v)=>a+v.amount-(+v.paidAmount||0),0))})`]);
  const bal=balance(job);if(st>=I.install&&bal>0)f.push(['warn',`Balance ${naira(bal)} unpaid`]);
  if(st>=I.done&&!d.marketingSent)f.push(['warn','Marketing not triggered']);
  return f}
@@ -304,17 +306,17 @@ function stagePill(st){if(st>=I.done)return`<span class="pill pd">Completed</spa
 function completeStage(job,vals,date,by){const s=STAGES[job.stage];job.data={...job.data,...vals};
  job.log=job.log||[];job.log.push({stage:job.stage,date,by,vals});let next=job.stage+1;
  if(s.design&&vals.approved&&s.design<3)next=I.quote;
- if(s.k==='deposit'&&+vals.depositAmt)job.payments.push({date,amount:+vals.depositAmt,method:vals.depositMethod||'',note:'Down payment',auto:'deposit'});
+ if(s.k==='deposit'&&+vals.depositAmt)job.payments.push({id:uid(),receiptNo:'ZH-'+date.replace(/-/g,'').slice(2)+'-'+uid().slice(0,4).toUpperCase(),date,amount:+vals.depositAmt,method:vals.depositMethod||'',note:'Down payment',auto:'deposit'});
  if(s.k==='hqApproval')job.data.prodStart=date;
  if(s.k==='production')job.data.shipStart=date;
  if(s.k==='shipping')job.data.arrived=date;
  if(s.k==='install')job.data.installEnd=date;
- if(s.k==='complete'){job.data.completedOn=date;job.commissionRate=+state.settings.commissionRate}
+ if(s.k==='complete'){job.data.completedOn=date;job.commissionRate=+state.settings.commissionRate;job.groupRate=+(state.settings.groupRate??2.5)}
  job.stage=next;job.stageSince=s.k==='installDate'?(vals.installDate||date):date}
 function undoStage(job){const l=(job.log||[]).pop();if(!l)return;const k=STAGES[l.stage].k;
  job.payments=(job.payments||[]).filter(p=>p.auto!==k);
  const clear={hqApproval:'prodStart',production:'shipStart',shipping:'arrived',install:'installEnd',complete:'completedOn'}[k];if(clear)delete job.data[clear];
- if(k==='complete'){delete job.commissionRate;delete job.data.marketingSent}
+ if(k==='complete'){delete job.commissionRate;delete job.groupRate;delete job.data.marketingSent}
  job.stage=l.stage;const prev=job.log[job.log.length-1];job.stageSince=prev?prev.date:l.date}
 
 /* ======================= PERSISTENCE ======================= */
@@ -326,12 +328,20 @@ function safeRender(){const a=document.activeElement;if(a&&$('#app').contains(a)
 document.addEventListener('focusout',()=>{if(state.pending)setTimeout(()=>{if(state.pending){state.pending=false;safeRender()}},400)});
 async function saveJob(job){job.updatedAt=new Date().toISOString();await DB.set('jobs',job.id,job);await writeTracking(job);if(DB.mode!=='fb')await refreshJobs();else render()}
 async function loadPhotos(id){state.photos[id]=(await DB.where('photos','jobId',id)).sort((a,b)=>(a.ts||0)-(b.ts||0))}
-async function writeTracking(job){if(!state.photos[job.id])await loadPhotos(job.id);const d=job.data||{};const S=state.settings;
- await DB.set('tracking',job.id,{client:{name:(job.client.name||'').trim().split(/\s+/).filter(w=>!/\.$/.test(w))[0]||job.client.name},items:job.items,stage:job.stage,stageSince:job.stageSince,
-  data:{prodStart:d.prodStart,shipStart:d.shipStart,arrived:d.arrived,installDate:d.installDate,installDays:d.installDays,freight:d.freight,completedOn:d.completedOn,prodDelay:d.prodDelay,shipDelay:d.shipDelay,installDelay:d.installDelay},
-  settings:{prodDays:S.prodDays,seaDays:S.seaDays,airDays:S.airDays,installDays:S.installDays},managerName:job.managerName,managerPhone:job.managerPhone||'',
-  photos:(state.photos[job.id]||[]).filter(p=>p.kind==='production').slice(-6).map(p=>p.data),updatedAt:new Date().toISOString()})}
-async function boot(){const s=await DB.get('settings','main');state.settings={...DEFAULTS,...(s||{})};state.users=await DB.all('users');listenJobs();render()}
+async function writeTracking(job){if(!state.photos[job.id])await loadPhotos(job.id);const d=job.data||{},S=state.settings,money=S.clientShowMoney!==false;
+ const full=(job.client.name||'').trim(),first=full.split(/\s+/).filter(w=>!/\.$/.test(w))[0]||full;
+ await DB.set('tracking',job.id,{client:{name:full,first,address:job.client.address||'',phone:job.client.phone||''},items:job.items,stage:job.stage,stageSince:job.stageSince,
+  log:(job.log||[]).map(l=>({stage:l.stage,date:l.date})),
+  data:{prodStart:d.prodStart,shipStart:d.shipStart,arrived:d.arrived,installDate:d.installDate,installDays:d.installDays,freight:d.freight,completedOn:d.completedOn,prodDelay:d.prodDelay,shipDelay:d.shipDelay,installDelay:d.installDelay,
+   quoteFinal:money?d.quoteFinal:'',design1:d.design1||'',design2:d.design2||'',design3:d.design3||''},
+  payments:money?(job.payments||[]).map(p=>({date:p.date,amount:p.amount,method:p.method||'',note:p.note||'',receiptNo:p.receiptNo||''})):[],
+  invoices:money?(job.invoices||[]).map(v=>({no:v.no,date:v.date,due:v.due,type:v.type,amount:v.amount,note:v.note||'',status:v.status,paidOn:v.paidOn||'',paidAmount:v.paidAmount||0})):[],money,
+  settings:{prodDays:S.prodDays,seaDays:S.seaDays,airDays:S.airDays,installDays:S.installDays,checkDays:S.checkDays,downPct:S.downPct,companyAddress:S.companyAddress,companyPhone:S.companyPhone,companyEmail:S.companyEmail,
+   bankName:S.bankName,bankAccountName:S.bankAccountName,bankAccountNumber:S.bankAccountNumber,bgMode:S.bgMode==='photo'?'video':S.bgMode},
+  managerName:job.managerName,managerPhone:job.managerPhone||'',clientUids:job.clientUids||[],
+  photos:(state.photos[job.id]||[]).filter(p=>p.kind==='production').slice(-5).map(p=>p.data),updatedAt:new Date().toISOString()})}
+async function refreshAllTracking(){const J=state.jobs;toast(`Updating ${J.length} client dashboards…`);for(const j of J){await writeTracking(j)}toast('Client dashboards updated')}
+async function boot(){if(state.me&&state.me.role==='client')return clientBoot();const s=await DB.get('settings','main');state.settings={...DEFAULTS,...(s||{})};if(s&&s.groupRate==null&&+s.commissionRate===5)state.settings.commissionRate=2.5;state.users=await DB.all('users');listenJobs();render()}
 
 /* ======================= PRODUCT ILLUSTRATIONS ======================= */
 const W1='#7d5128',W2='#b07a45',W3='#c99a64',W4='#ead7b8',M='#3b3a38',B='#5a3d22';
@@ -408,7 +418,7 @@ function rerender(){if(state.track)renderTrack();else render()}
 const ICONS={dash:'<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',jobs:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
  comm:'<circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2s1.3 1.7 3 2 3 .8 3 2-1.3 2-3 2c-1.4 0-2.5-.5-3-1.5M12 6v2M12 16v2"/>',
  settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
- cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M7 14h5M10 18h7"/>',bell:'<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/>',search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+ cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M7 14h5M10 18h7"/>',phone:'<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',chat:'<path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.4L3 21l2.1-5.6A8.4 8.4 0 1 1 21 11.5z"/>',bell:'<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/>',search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
  box:'<path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/>',ship:'<path d="M3 17h18l-2 4H5zM6 17V9h12v8M9 9V5h6v4"/>',cash:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',gauge:'<path d="M12 14 16 9M4.9 19a9 9 0 1 1 14.2 0"/>'};
 const ic=(k,s=18)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
 const initials=n=>String(n||'?').replace(/\b(Mr|Mrs|Ms|Dr|Engr|Chief)\.?\s+/gi,'').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join('');
@@ -561,7 +571,7 @@ function doneCard(job){const d=job.data,c=commission(job);
  return`<div class="card"><div class="row"><div><div class="sm mut">Project complete</div><h2 style="margin:2px 0 0">Completed ${fmtD(d.completedOn)}</h2><div class="sm mut">Signed off by ${esc(d.signedBy)} · ${esc(d.rating||'')}</div></div><span class="sp"></span>${stagePill(I.done)}</div>
  ${d.review?`<p style="font-style:italic">“${esc(d.review)}”</p>`:''}
  <h3>Comms & marketing trigger</h3>${d.marketingSent?`<p>✅ Sent to comms & marketing on ${fmtD(d.marketingSent)}</p>`:`<p class="sm mut">${d.marketingOk?'Client agreed to marketing use.':'Client has <b>not</b> agreed to marketing use — share internally only.'}</p><button class="btn acc" onclick="marketingForm()">Send to comms & marketing</button>`}
- <h3>Commission</h3><p>${esc(job.managerName)} · ${c.rate}% of ${naira(d.quoteFinal)} = <b>${naira(c.amt)}</b> · ${c.status}${job.commissionPaid?' on '+fmtD(job.commissionPaid):''}</p>
+ <h3>Commission</h3><p>Client manager (${esc(job.managerName)}) · ${c.rate}% = <b>${naira(c.amt)}</b> · ${c.status}${job.commissionPaid?' on '+fmtD(job.commissionPaid):''}<br>Group commission · ${c.grate}% = <b>${naira(c.gamt)}</b> · ${c.gstatus}${job.groupPaid?' on '+fmtD(job.groupPaid):''}</p>
  <div class="row"><span class="sp"></span><button class="btn sec sm" onclick="doUndo()">↶ Reopen (undo completion)</button></div></div>`}
 function stepper(job){const p=plan(job);let h='';PHASES.forEach((ph,pi)=>{h+=`<div class="ph">${ph}</div>`;STAGES.forEach((s,i)=>{if(s.ph!==pi)return;
  const log=[...(job.log||[])].reverse().find(l=>l.stage===i);const skipped=!log&&i<job.stage;const cls=i<job.stage?(skipped?'skip':'done'):i===job.stage?'cur':'';
@@ -572,13 +582,15 @@ function stepper(job){const p=plan(job);let h='';PHASES.forEach((ph,pi)=>{h+=`<d
 function moneyCard(job){const d=job.data,q=+d.quoteFinal||0,paid=sum(job.payments),hqPaid=sum(job.hqPayments),cur=d.hqCurrency||'USD',c=commission(job);
  return`<div class="card"><h2>Payments</h2><div class="grid" style="grid-template-columns:repeat(3,1fr);gap:8px">
  <div><div class="sm mut">Agreed price</div><b>${q?naira(q):'—'}</b></div><div><div class="sm mut">Client paid</div><b>${naira(paid)}</b></div><div><div class="sm mut">Balance</div><b style="color:${q&&q-paid>0?'var(--warn)':'var(--ok)'}">${q?naira(q-paid):'—'}</b></div></div>
- ${(job.payments||[]).length?`<table style="margin-top:8px">${job.payments.map((p,i)=>`<tr><td class="sm">${fmtD(p.date)}</td><td class="sm">${esc(p.note||'')}${p.method?' · '+esc(p.method):''}</td><td class="sm" style="text-align:right"><b>${naira(p.amount)}</b></td><td>${isAdmin()?`<a class="sm" href="#" onclick="delPay('payments',${i});return false">✕</a>`:''}</td></tr>`).join('')}</table>`:''}
+ ${(job.payments||[]).length?`<table style="margin-top:8px">${job.payments.map((p,i)=>`<tr><td class="sm">${fmtD(p.date)}</td><td class="sm">${esc(p.note||'')}${p.method?' · '+esc(p.method):''}</td><td class="sm" style="text-align:right"><b>${naira(p.amount)}</b></td><td style="white-space:nowrap;text-align:right"><button class="btn sec sm" onclick="openReceipt(${i})">Receipt</button> ${isAdmin()?`<a class="sm" href="#" onclick="delPay('payments',${i});return false">✕</a>`:''}</td></tr>`).join('')}</table>`:''}
  <button class="btn sec sm" style="margin-top:8px" onclick="payForm('payments')">+ Client payment</button>
+ ${invoicesBlock(job)}
+ ${clientLoginBlock(job)}
  <h3>Zbom HQ payment tracking</h3><div class="grid" style="grid-template-columns:repeat(3,1fr);gap:8px">
  <div><div class="sm mut">HQ order value</div><b>${d.hqAmount?fx(d.hqAmount,cur):'—'}</b></div><div><div class="sm mut">Paid to HQ</div><b>${fx(hqPaid,cur)}</b></div><div><div class="sm mut">Owed to HQ</div><b style="color:${d.hqAmount&&d.hqAmount-hqPaid>0?'var(--warn)':'var(--ok)'}">${d.hqAmount?fx(d.hqAmount-hqPaid,cur):'—'}</b></div></div>
  ${(job.hqPayments||[]).length?`<table style="margin-top:8px">${job.hqPayments.map((p,i)=>`<tr><td class="sm">${fmtD(p.date)}</td><td class="sm">${esc(p.note||'')}${p.rate?` · @ ₦${(+p.rate).toLocaleString()}`:''}</td><td class="sm" style="text-align:right"><b>${fx(p.amount,cur)}</b>${p.rate?`<div class="mut">${naira(p.amount*p.rate)}</div>`:''}</td><td>${isAdmin()?`<a class="sm" href="#" onclick="delPay('hqPayments',${i});return false">✕</a>`:''}</td></tr>`).join('')}</table>`:''}
  <button class="btn sec sm" style="margin-top:8px" onclick="payForm('hqPayments')">+ Payment to HQ</button>
- ${q?`<h3>Commission</h3><p class="sm">${esc(job.managerName)} · ${c.rate}% · <b>${naira(c.amt)}</b> · ${c.status}${c.status==='Pending'?' (earned at job completion)':''}</p>`:''}</div>`}
+ ${q?`<h3>Commission</h3><p class="sm">Client manager (${esc(job.managerName)}) · ${c.rate}% · <b>${naira(c.amt)}</b> · ${c.status}<br>Group commission · ${c.grate}% · <b>${naira(c.gamt)}</b> · ${c.gstatus}${c.status==='Pending'?'<br><span class="mut">Both are earned when the job completion form is signed.</span>':''}</p>`:''}</div>`}
 function photosCard(job){const P=state.photos[job.id];const kinds=[['brief','Brief, floor plan & as-built drawings'],['production','Production images (shown to client)'],['completion','Completion pictures']];
  return`<div class="card"><h2>Photos & files</h2>${P==null?'<p class="mut">Loading…</p>':kinds.map(([k,l])=>{const list=P.filter(p=>p.kind===k);return`<h3>${l}</h3>${list.length?`<div class="photos">${list.map(p=>`<img src="${p.data}" onclick="viewPhoto('${p.id}')" title="${fmtD(p.date)} · ${esc(p.by)}">`).join('')}</div>`:'<p class="sm mut" style="margin:0">None yet.</p>'}
  <label class="btn sec sm" style="display:inline-block;margin-top:8px;color:var(--ink)">+ Add<input type="file" accept="image/*" multiple hidden onchange="addPhotos('${k}',this)"></label>`}).join('')}</div>`}
@@ -586,7 +598,7 @@ function jobView(){const job=curJob();if(!job)return`<div class="card empty">Job
  if(state.photos[job.id]===undefined){state.photos[job.id]=null;loadPhotos(job.id).then(render)}
  const c=job.client,f=flags(job);
  return`<div class="row" style="margin-bottom:12px"><button class="btn sec sm" onclick="go('jobs')">← Back</button><span class="sp"></span>
- ${job.stage>=I.order&&job.stage<I.done?`<button class="btn acc sm" onclick="updateForm()">Send client update</button>`:''}<button class="btn sec sm" onclick="copyTrack()">Copy client tracking link</button><button class="btn sec sm" onclick="jobForm('${job.id}')">Edit</button>${isAdmin()?`<button class="btn bad sm" onclick="delJob()">Delete</button>`:''}</div>
+ ${job.stage>=I.order&&job.stage<I.done?`<button class="btn acc sm" onclick="updateForm()">Send client update</button>`:''}<a class="btn sec sm" target="_blank" href="${trackLink(job)}">Client dashboard ↗</a><button class="btn sec sm" onclick="copyTrack()">Copy client link</button><button class="btn sec sm" onclick="jobForm('${job.id}')">Edit</button>${isAdmin()?`<button class="btn bad sm" onclick="delJob()">Delete</button>`:''}</div>
  <div class="card" style="margin-bottom:14px"><div class="row"><div><h1>${esc(c.name)}</h1><div class="mut">${esc(itemsText(job.items))}</div>
  <div class="sm" style="margin-top:6px">${c.phone?`📞 <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a> · `:''}${c.email?`✉️ ${esc(c.email)} · `:''}${c.address?`📍 ${esc(c.address)} · `:''}Client manager: <b>${esc(job.managerName)}</b>${job.lastUpdate?` · last client update ${fmtD(job.lastUpdate)}`:''}</div></div><span class="sp"></span>
  <div>${f.map(x=>`<span class="flag ${x[0]}">${esc(x[1])}</span>`).join('')}</div></div></div>
@@ -595,28 +607,33 @@ function jobView(){const job=curJob();if(!job)return`<div class="card empty">Job
  <div class="card"><h2>Notes</h2><div class="row"><input id="noteIn" placeholder="Add a note…" onkeydown="if(event.key==='Enter')addNote()"><button class="btn sm" onclick="addNote()">Add</button></div>
  <ul class="log" style="padding-left:18px">${[...(job.notes||[])].reverse().map(n=>`<li><span class="sm mut">${fmtD(n.date)} · ${esc(n.by)}</span><br>${esc(n.text)}</li>`).join('')}</ul></div></div></div>`}
 
-function commView(){const J=state.jobs.filter(j=>+j.data.quoteFinal);const rows=J.map(j=>({j,...commission(j)}));const by={};
- rows.forEach(r=>{const m=by[r.j.managerName]=by[r.j.managerName]||{Pending:0,Earned:0,Paid:0};m[r.status]+=r.amt});
- return`<h1>Commission tracking</h1><p class="mut">Client managers earn ${state.settings.commissionRate}% of the agreed price, earned when the job completion form is signed.${isAdmin()?' Change the rate in Settings.':''}</p>
- <div class="grid kpis" style="margin-bottom:14px">${Object.entries(by).map(([m,v])=>`<div class="card kpi"><div class="l">${esc(m)}</div><div class="v">${naira(v.Earned)}</div><div class="sm mut">earned, unpaid · ${naira(v.Pending)} pending · ${naira(v.Paid)} paid</div></div>`).join('')||'<div class="card mut">No priced jobs yet.</div>'}</div>
- <div class="card tw"><table><tr><th>Client</th><th>Manager</th><th>Agreed price</th><th>Rate</th><th>Commission</th><th>Status</th><th></th></tr>
- ${rows.map(r=>`<tr><td><a href="#" onclick="go('job','${r.j.id}');return false">${esc(r.j.client.name)}</a><div class="sm mut">${esc(STAGES[r.j.stage]?.n||'Completed')}</div></td><td>${esc(r.j.managerName)}</td><td>${naira(r.j.data.quoteFinal)}</td><td>${r.rate}%</td><td><b>${naira(r.amt)}</b></td>
- <td><span class="flag ${r.status==='Paid'?'':r.status==='Earned'?'warn':''}" style="${r.status==='Paid'?'background:#e6f3eb;color:#1f6b42':r.status==='Pending'?'background:#efe9df;color:#5b4a36':''}">${r.status}${r.j.commissionPaid?' '+fmtD(r.j.commissionPaid):''}</span></td>
- <td>${isAdmin()&&r.status==='Earned'?`<button class="btn sm" onclick="markPaid('${r.j.id}')">Mark paid</button>`:''}</td></tr>`).join('')}</table></div>`}
-async function markPaid(id){const j=state.jobs.find(x=>x.id===id);j.commissionPaid=today();await saveJob(j);toast('Commission marked as paid')}
+function commView(){const J=state.jobs.filter(j=>+j.data.quoteFinal);const rows=J.map(j=>({j,...commission(j)}));const by={},grp={Pending:0,Earned:0,Paid:0};
+ rows.forEach(r=>{const m=by[r.j.managerName]=by[r.j.managerName]||{Pending:0,Earned:0,Paid:0};m[r.status]+=r.amt;grp[r.gstatus]+=r.gamt});
+ const S=state.settings,pill=(st,d)=>`<span class="flag" style="${st==='Paid'?'background:rgba(63,176,138,.17);color:#86dcbc':st==='Earned'?'background:rgba(240,180,92,.15);color:#f3c47a':'background:rgba(255,255,255,.08);color:#c8d4df'}">${st}${d?' '+fmtD(d):''}</span>`;
+ return`<h1>Commission tracking</h1><p class="mut">Each job pays ${S.commissionRate}% of the agreed price to its client manager and ${S.groupRate??2.5}% to group commission — earned when the job completion form is signed.${isAdmin()?' Change the rates in Settings.':''}</p>
+ <div class="dgrid" style="margin-bottom:16px"><div class="card tile" style="border-color:rgba(140,200,240,.35);padding:18px"><div class="l">Group commission</div><div class="v" style="font-size:26px">${naira(grp.Earned)}</div><div class="sm mut">earned, unpaid · ${naira(grp.Pending)} pending · ${naira(grp.Paid)} paid</div></div>
+ ${Object.entries(by).map(([m,v])=>`<div class="card tile" style="padding:18px"><div class="l">${esc(m)}</div><div class="v" style="font-size:26px">${naira(v.Earned)}</div><div class="sm mut">earned, unpaid · ${naira(v.Pending)} pending · ${naira(v.Paid)} paid</div></div>`).join('')}</div>
+ ${rows.length?`<div class="card tw"><table><tr><th>Client</th><th>Manager</th><th>Agreed price</th><th>Client manager</th><th>Group</th><th></th></tr>
+ ${rows.map(r=>`<tr><td><a href="#" onclick="go('job','${r.j.id}');return false">${esc(r.j.client.name)}</a><div class="sm mut">${esc(STAGES[r.j.stage]?.n||'Completed')}</div></td><td>${esc(r.j.managerName)}</td><td>${naira(r.j.data.quoteFinal)}</td>
+ <td><b>${naira(r.amt)}</b> <span class="sm mut">${r.rate}%</span><div>${pill(r.status,r.j.commissionPaid)}</div></td><td><b>${naira(r.gamt)}</b> <span class="sm mut">${r.grate}%</span><div>${pill(r.gstatus,r.j.groupPaid)}</div></td>
+ <td style="white-space:nowrap">${isAdmin()&&r.status==='Earned'?`<button class="btn sm" onclick="markPaid('${r.j.id}','commissionPaid')">Manager paid</button> `:''}${isAdmin()&&r.gstatus==='Earned'?`<button class="btn sec sm" onclick="markPaid('${r.j.id}','groupPaid')">Group paid</button>`:''}</td></tr>`).join('')}</table></div>`:'<div class="card mut">No priced jobs yet.</div>'}`}
+async function markPaid(id,field='commissionPaid'){const j=state.jobs.find(x=>x.id===id);j[field]=today();await saveJob(j);toast((field==='groupPaid'?'Group':'Manager')+' commission marked as paid')}
 
 function settingsView(){return settingsBase()+demoCard()}
 function settingsBase(){const S=state.settings;const n=(k,l,h)=>`<div><label>${l}</label><input type="number" id="s_${k}" value="${esc(S[k])}">${h?`<div class="sm mut">${h}</div>`:''}</div>`;
  return`<h1>Settings</h1><div class="two" style="margin-top:12px"><div class="card"><h2>Timelines & rules</h2><div class="grid" style="grid-template-columns:1fr 1fr">
  ${n('prodDays','Production (days)','From HQ approval')}${n('seaDays','Sea freight (days)','8 weeks = 56')}${n('airDays','Air freight (days)')}${n('installDays','Default installation (days)','Varies by product — set per job')}
- ${n('checkDays','Arrival → installation start (days)','Used for timeline forecasts')}${n('staleDays','Flag sales jobs idle after (days)')}${n('updateEvery','Client update due every (days)')}${n('commissionRate','Commission rate (%)')}${n('downPct','Suggested down payment (%)')}</div>
+ ${n('checkDays','Arrival → installation start (days)','Used for timeline forecasts')}${n('staleDays','Flag sales jobs idle after (days)')}${n('updateEvery','Client update due every (days)')}${n('commissionRate','Client manager commission (%)')}${n('groupRate','Group commission (%)')}${n('downPct','Suggested down payment (%)')}</div>
  <label>Comms & marketing email</label><input id="s_marketingEmail" value="${esc(S.marketingEmail)}"><label>Comms & marketing WhatsApp number</label><input id="s_marketingPhone" value="${esc(S.marketingPhone)}" placeholder="0803…">
+ <h3>Receipt & invoice details</h3><label>Company address</label><input id="s_companyAddress" value="${esc(S.companyAddress)}" placeholder="e.g. Plot 123, Aminu Kano Crescent, Wuse II, Abuja"><div class="grid" style="grid-template-columns:1fr 1fr;gap:10px"><div><label>Company phone</label><input id="s_companyPhone" value="${esc(S.companyPhone)}"></div><div><label>Company email</label><input id="s_companyEmail" value="${esc(S.companyEmail)}"></div></div>
+ <label class="chk" style="margin-top:14px"><input type="checkbox" id="s_clientShowMoney" ${S.clientShowMoney!==false?'checked':''}> Show payments, invoices & receipts on client dashboards</label>
+ <label>Bank name</label><input id="s_bankName" value="${esc(S.bankName)}"><div class="grid" style="grid-template-columns:1fr 1fr;gap:10px"><div><label>Account name</label><input id="s_bankAccountName" value="${esc(S.bankAccountName)}"></div><div><label>Account number</label><input id="s_bankAccountNumber" value="${esc(S.bankAccountNumber)}"></div></div>
  <div style="margin-top:14px"><button class="btn" onclick="saveSettings()">Save settings</button></div></div>
  <div class="card"><h2>Team</h2><p class="sm mut">${DB.mode==='fb'?'Client managers create their own account on the sign-in page. Make someone an admin here.':'Demo mode: anyone who signs in on this browser appears here.'}</p>
- <table>${state.users.map(u=>`<tr><td><b>${esc(u.name)}</b><div class="sm mut">${esc(u.email||'')}</div></td><td><select onchange="setRole('${u.id}',this.value)" ${u.id===state.me.uid?'disabled':''}><option value="manager" ${u.role!=='admin'?'selected':''}>Client manager</option><option value="admin" ${u.role==='admin'?'selected':''}>Admin</option></select></td></tr>`).join('')}</table>
+ <table>${state.users.filter(u=>u.role!=='client').map(u=>`<tr><td><b>${esc(u.name)}</b><div class="sm mut">${esc(u.email||'')}</div></td><td><select onchange="setRole('${u.id}',this.value)" ${u.id===state.me.uid?'disabled':''}><option value="manager" ${u.role!=='admin'?'selected':''}>Client manager</option><option value="admin" ${u.role==='admin'?'selected':''}>Admin</option></select></td></tr>`).join('')}</table>
  <h3>Background</h3><div class="chips" style="margin-bottom:10px">${[['video','Animated kitchen'],['photo','My photo'],['plain','Plain']].map(([k,l])=>`<span class="chip ${bgMode()===k?'on':''}" onclick="setBgMode('${k}')">${l}</span>`).join('')}</div><p class="sm mut" style="margin-top:0">Shows behind the glass panels for everyone. Upload a photo (e.g. the showroom) to use “My photo”.</p><div class="row"><label class="btn sec sm" style="margin:0;color:var(--ink)">Upload photo<input type="file" accept="image/*" hidden onchange="setBg(this)"></label>${S.bgImage?`<button class="btn bad sm" onclick="setBg(null)">Remove</button>`:''}</div>
  ${DB.mode==='demo'?`<h3>Demo data</h3><button class="btn bad sm" onclick="if(confirm('Delete ALL data in this browser?')){localStorage.removeItem('${LS}');location.reload()}">Reset everything</button>`:''}</div></div>`}
-async function saveSettings(){const S={...state.settings};for(const k of Object.keys(DEFAULTS)){const el=$('#s_'+k);if(el)S[k]=typeof DEFAULTS[k]==='number'?+el.value:el.value.trim()}state.settings=S;await DB.set('settings','main',S);toast('Settings saved');render()}
+async function saveSettings(){const S={...state.settings};for(const k of Object.keys(DEFAULTS)){const el=$('#s_'+k);if(el)S[k]=typeof DEFAULTS[k]==='boolean'?el.checked:typeof DEFAULTS[k]==='number'?+el.value:el.value.trim()}state.settings=S;await DB.set('settings','main',S);toast('Settings saved');render()}
 async function setBgMode(m){if(m==='photo'&&!state.settings.bgImage)return toast('Upload a photo first');state.settings={...state.settings,bgMode:m};await DB.set('settings','main',state.settings);render()}
 async function setBg(input){const S={...state.settings};if(input){const f=input.files[0];if(!f)return;S.bgImage=await compress(f,1800,.7);S.bgMode='photo'}else{delete S.bgImage;S.bgMode='video'}state.settings=S;await DB.set('settings','main',S);render();toast(input?'Background updated':'Background removed')}
 async function setRole(id,role){const u=state.users.find(x=>x.id===id);u.role=role;await DB.set('users',id,u);toast('Role updated')}
@@ -644,19 +661,19 @@ function segHTML(g,x0,px,withLabel){const t=today(),X=d=>diffDays(x0,d)*px,bar=(
   if(g.pe&&doneTo>g.pe){h+=bar('cur',g.s,g.pe,nm,tip+' · in progress');h+=bar('late',addDays(g.pe,1),doneTo,'Late '+diffDays(g.pe,doneTo)+'d',tip+` · ${diffDays(g.pe,doneTo)} day(s) late`)}
   else{if(doneTo>=g.s)h+=bar('cur',g.s,doneTo,nm,tip+' · in progress');if(g.pe&&g.pe>doneTo)h+=bar('rem',addDays(doneTo,1),g.pe,doneTo<g.s?nm:'',tip+' · remaining')}}
  return h}
-function ganttGrid(rows,px){const t=today();let a=t,b=t;rows.forEach(r=>r.segs.forEach(g=>{for(const d of [g.s,g.e,g.pe])if(d){if(d<a)a=d;if(d>b)b=d}}));
+function ganttGrid(rows,px,head){const t=today();let a=t,b=t;rows.forEach(r=>r.segs.forEach(g=>{for(const d of [g.s,g.e,g.pe])if(d){if(d<a)a=d;if(d>b)b=d}}));
  const x0=addDays(a,-4),x1=addDays(b,10),days=diffDays(x0,x1)+1,W=days*px;
  let marks='',hdr='';const d=new Date(x0+'T00:00:00');d.setDate(1);d.setMonth(d.getMonth()+1);
  while(iso(d)<=x1){const x=diffDays(x0,iso(d))*px;marks+=`<div class="gmon" style="left:${x}px"></div>`;hdr+=`<div class="gml" style="left:${x+6}px">${d.toLocaleDateString('en-GB',{month:'short',year:px<3?'2-digit':undefined})}</div>`;d.setMonth(d.getMonth()+1)}
  if(px>=6){const w=new Date(x0+'T00:00:00');w.setDate(w.getDate()+((8-w.getDay())%7));while(iso(w)<=x1){const x=diffDays(x0,iso(w))*px;hdr+=`<div class="gwk" style="left:${x}px">${w.getDate()}</div>`;w.setDate(w.getDate()+7)}}
  const tx=diffDays(x0,t)*px+px/2,today_=`<div class="gtoday" style="left:${tx}px"></div>`;
- return`<div class="gwrap" data-tx="${tx}"><div class="grow ghead"><div class="glab sm mut">${rows.length} row${rows.length===1?'':'s'}</div><div class="gtrk" style="width:${W}px">${marks}${hdr}<div class="gtl" style="left:${tx}px">Today</div></div></div>
+ return`<div class="gwrap" data-tx="${tx}"><div class="grow ghead"><div class="glab sm mut">${head||`${rows.length} project${rows.length===1?'':'s'}`}</div><div class="gtrk" style="width:${W}px">${marks}${hdr}<div class="gtl" style="left:${tx}px">Today</div></div></div>
  ${rows.map(r=>`<div class="grow ${r.click?'click':''}" ${r.click?`onclick="${r.click}"`:''}><div class="glab">${r.label}</div><div class="gtrk" style="width:${W}px">${marks}${today_}${r.segs.map(g=>segHTML(g,x0,px,r.labels!==false)).join('')}</div></div>`).join('')}</div>`}
 const GLEGEND=`<div class="row sm mut" style="gap:14px;margin:10px 0 0"><span><i class="gk done"></i>Done</span><span><i class="gk cur"></i>In progress</span><span><i class="gk rem"></i>Remaining (planned)</span><span><i class="gk plan"></i>Forecast</span><span><i class="gk late"></i>Running late</span><span><i class="gk tdy"></i>Today</span></div>`;
 function jobGantt(job){const segs=ganttSegs(job);const span=Math.max(30,diffDays(segs[0].s,segs.reduce((m,g)=>[g.e,g.pe,m].filter(Boolean).sort().pop(),segs[0].s))+14);const px=clamp(390/span,1,10);
  const ef=estFinish(job);
  return`<div class="card"><div class="row"><div><h2 style="margin:0">Project timeline</h2><div class="sm mut">${ef?`Estimated installation finish: <b style="color:var(--ink)">${fmtD(ef)}</b>`:'Production, shipping and installation dates appear once the down payment is in.'}</div></div></div>
- <div style="margin-top:12px" class="gnarrow">${ganttGrid(segs.map(g=>({label:`<div class="sm" style="font-weight:600">${GPH[g.k]}</div><div class="sm mut">${g.state==='done'?'Done':g.state==='cur'?'In progress':'Forecast'}</div>`,segs:[g],labels:false})),px)}</div>${GLEGEND}</div>`}
+ <div style="margin-top:12px" class="gnarrow">${ganttGrid(segs.map(g=>({label:`<div class="sm" style="font-weight:600">${GPH[g.k]}</div><div class="sm mut">${g.state==='done'?'Done':g.state==='cur'?'In progress':'Forecast'}</div>`,segs:[g],labels:false})),px,'Phase')}</div>${GLEGEND}</div>`}
 function ganttView(){const F=state.gf||(state.gf={done:false,zoom:4,sort:'finish',mgr:'all'});const t=today();
  let J=state.jobs.filter(j=>(F.done||j.stage<I.done)&&(F.mgr==='all'||j.managerName===F.mgr));
  const key=j=>F.sort==='finish'?(estFinish(j)||'9999'):F.sort==='start'?((j.log&&j.log[0]&&j.log[0].date)||''):j.client.name;J.sort((a,b)=>key(a).localeCompare(key(b)));
@@ -730,11 +747,166 @@ async function removeDemo(){const J=state.jobs.filter(j=>j.demo);if(!J.length)re
 function demoCard(){const n=state.jobs.filter(j=>j.demo).length;
  return`<div class="card" style="margin-top:16px"><h2>Demo & import</h2><p class="mut" style="margin-top:-6px">Load clients from an Excel or CSV sheet, e.g. the example sheet for a demo. Rows marked Demo = Y can be removed in one click afterwards.</p>
  <div class="row"><a class="btn sec sm" href="zbom-demo-data.xlsx" download>Download example sheet</a><label class="btn sm" style="margin:0;color:#13202c">Import from sheet<input type="file" accept=".xlsx,.xls,.csv" hidden onchange="importSheet(this)"></label>
- ${n?`<button class="btn bad sm" onclick="removeDemo()">Remove ${n} demo job${n===1?'':'s'}</button>`:''}</div></div>`}
+ <button class="btn sec sm" onclick="refreshAllTracking()">Refresh all client dashboards</button>${n?`<button class="btn bad sm" onclick="removeDemo()">Remove ${n} demo job${n===1?'':'s'}</button>`:''}</div></div>`}
+
+/* ======================= RECEIPTS ======================= */
+function nairaWords(n){n=Math.round(+n||0);if(!n)return'Zero naira only';const a=['','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'],b=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+ const h=x=>{let s='';if(x>=100){s+=a[Math.floor(x/100)]+' hundred';x%=100;if(x)s+=' and '}if(x>=20){s+=b[Math.floor(x/10)];if(x%10)s+='-'+a[x%10]}else if(x)s+=a[x];return s};
+ const parts=[];for(const[v,nm]of[[1e9,'billion'],[1e6,'million'],[1e3,'thousand']]){if(n>=v){parts.push(h(Math.floor(n/v))+' '+nm);n%=v}}if(n)parts.push((parts.length&&n<100?'and ':'')+h(n));
+ const s=parts.join(', ').replace(/, and /g,' and ')+' naira only';return s[0].toUpperCase()+s.slice(1)}
+function receiptNo(job,i){const p=job.payments[i];if(p.receiptNo)return p.receiptNo;return'ZH-'+(p.date||today()).replace(/-/g,'').slice(2)+'-'+(job.id.slice(0,3)+i).toUpperCase()}
+function receiptHTML(job,i){const S=state.settings,p=job.payments[i],c=job.client,q=+job.data.quoteFinal||0;
+ const paidToDate=job.payments.filter((x,k)=>x.date<p.date||(x.date===p.date&&k<=i)).reduce((t,x)=>t+(+x.amount||0),0);
+ const bal=q?Math.max(0,q-paidToDate):null,no=receiptNo(job,i);
+ const contact=[S.companyAddress,S.companyPhone,S.companyEmail].filter(Boolean).map(esc).join(' · ');
+ const row=(l,v)=>`<tr><td class="l">${l}</td><td>${v}</td></tr>`;
+ return`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt ${no} · ${esc(c.name)}</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{margin:0;background:#e9edf1;font:14px/1.5 Arial,Helvetica,sans-serif;color:#1b2430}
+.sheet{max-width:760px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.12)}
+.top{background:#16212d;color:#fff;padding:26px 32px;display:flex;justify-content:space-between;align-items:center;gap:20px}
+.brand{display:flex;align-items:center;gap:12px}.mk{width:42px;height:42px;border-radius:12px;background:#d6eaf8;color:#13202c;display:grid;place-items:center;font-weight:800;font-size:20px}
+.brand b{font-size:20px;letter-spacing:.06em;display:block}.brand small{color:#a9c2d6;font-size:12px}
+.rt{text-align:right}.rt .t{font-size:13px;letter-spacing:.18em;color:#a9d7f5;font-weight:700}.rt .n{font-size:18px;font-weight:700;margin-top:2px}.rt .d{color:#c3d0db;font-size:12.5px}
+.body{padding:28px 32px}.amount{display:flex;justify-content:space-between;align-items:center;background:#f2f6fa;border:1px solid #dbe5ee;border-radius:12px;padding:18px 22px;margin-bottom:22px}
+.amount .k{font-size:12px;color:#5d6b78;text-transform:uppercase;letter-spacing:.08em;font-weight:700}.amount .v{font-size:30px;font-weight:700;color:#16212d}.amount .w{font-size:13px;color:#3a4856;font-style:italic;max-width:360px;text-align:right}
+table{width:100%;border-collapse:collapse}td{padding:9px 0;border-bottom:1px solid #edf1f4;vertical-align:top}td.l{width:38%;color:#5d6b78;font-size:13px}
+h4{margin:22px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#5d6b78}
+.sum td{font-size:14px}.sum tr:last-child td{font-weight:700;font-size:15px;border-bottom:0}
+.sig{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:44px}.sig div{border-top:1px solid #9aa8b5;padding-top:6px;font-size:12.5px;color:#5d6b78}
+.foot{background:#f5f7f9;padding:16px 32px;font-size:12px;color:#5d6b78;text-align:center}
+.bar{max-width:760px;margin:0 auto;display:flex;gap:10px;justify-content:flex-end;padding:0 4px}
+.bar a,.bar button{font:600 13px Arial;border:0;border-radius:99px;padding:10px 18px;cursor:pointer;text-decoration:none}
+.p{background:#16212d;color:#fff}.w2{background:#25d366;color:#06301a}
+@media print{body{background:#fff}.sheet{box-shadow:none;margin:0;border-radius:0}.bar{display:none}.top,.amount,.foot{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>
+<div class="sheet"><div class="top"><div class="brand"><div class="mk">Z</div><div><b>ZBOM HOME</b><small>Kitchens · Wardrobes · Doors</small></div></div>
+<div class="rt"><div class="t">PAYMENT RECEIPT</div><div class="n">${no}</div><div class="d">${fmtD(p.date)}</div></div></div>
+<div class="body"><div class="amount"><div><div class="k">Amount received</div><div class="v">${naira(p.amount)}</div></div><div class="w">${nairaWords(p.amount)}</div></div>
+<table>${row('Received from',`<b>${esc(c.name)}</b>`)}${c.phone?row('Phone',esc(c.phone)):''}${c.address?row('Site address',esc(c.address)):''}
+${row('Payment for',esc(itemsText(job.items)))}${row('Description',esc(p.note||'Payment'))}${p.method?row('Payment method',esc(p.method)):''}${row('Received by',esc(job.managerName)+' (Client manager)')}</table>
+${q?`<h4>Account summary</h4><table class="sum">${row('Agreed contract value',naira(q))}${row('Total paid to date',naira(paidToDate))}${row('Balance outstanding',bal?naira(bal):'Fully paid ✓')}</table>`:''}
+<div class="sig"><div>Received by · ${esc(job.managerName)}</div><div>Client signature</div></div></div>
+<div class="foot">Thank you for choosing Zbom Home.${contact?'<br>'+contact:''}</div></div>
+<div class="bar" style="margin-bottom:24px"><a class="w2" target="_blank" href="https://wa.me/${waNum(c.phone)}?text=${encodeURIComponent(`Hello ${c.name},\n\nThank you for your payment of ${naira(p.amount)} on ${fmtD(p.date)} (receipt ${no}) for your Zbom Home order: ${itemsText(job.items)}.${q?`\n\nTotal paid: ${naira(paidToDate)}\nBalance: ${bal?naira(bal):'fully paid'}`:''}\n\n${job.managerName}\nZbom Home`)}">Send on WhatsApp</a><button class="p" onclick="window.print()">Print / Save as PDF</button></div>
+</body></html>`}
+function openReceipt(i){const job=curJob();const w=window.open('','_blank');if(!w)return toast('Allow pop-ups to open the receipt');w.document.open();w.document.write(receiptHTML(job,i));w.document.close()}
+
+/* ======================= INVOICES ======================= */
+const INV_TYPES=['Down payment','Balance','Full contract','Custom'];
+function invSuggest(job,type){const q=+job.data.quoteFinal||0,paid=sum(job.payments),S=state.settings;
+ if(type==='Down payment')return Math.round(q*(+S.downPct||70)/100);if(type==='Balance')return Math.max(0,q-paid);if(type==='Full contract')return q;return''}
+function invoiceForm(){const job=curJob();if(!+job.data.quoteFinal)toast('Tip: set the agreed price (Quotation stage) so amounts fill in automatically');
+ const t=sum(job.payments)>0?'Balance':'Down payment';
+ openModal(`<h2>New invoice</h2><div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">
+ <div><label>Invoice for</label><select id="iv_type" onchange="const a=invSuggest(curJob(),this.value);if(a!=='')$('#iv_amt').value=a">${INV_TYPES.map(x=>`<option ${x===t?'selected':''}>${x}</option>`).join('')}</select></div>
+ <div><label>Amount due (₦)</label><input id="iv_amt" type="number" min="0" step="any" value="${invSuggest(job,t)}"></div>
+ <div><label>Invoice date</label><input id="iv_date" type="date" value="${today()}"></div><div><label>Due date</label><input id="iv_due" type="date" value="${addDays(today(),7)}"></div></div>
+ <label>Note on invoice (optional)</label><input id="iv_note" placeholder="e.g. 70% down payment before order is placed with Zbom HQ">
+ ${state.settings.bankAccountNumber?'':'<p class="sm mut">Tip: add Zbom’s bank details in Settings → Receipt & invoice details so they print on the invoice.</p>'}
+ <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveInvoice()">Create invoice</button></div>`)}
+async function saveInvoice(){const job=curJob(),a=+$('#iv_amt').value;if(!a)return toast('Enter the amount due');const d=$('#iv_date').value||today();
+ job.invoices=job.invoices||[];job.invoices.push({id:uid(),no:'ZH-INV-'+d.replace(/-/g,'').slice(2,6)+'-'+uid().slice(0,4).toUpperCase(),date:d,due:$('#iv_due').value||addDays(d,7),type:$('#iv_type').value,amount:a,note:$('#iv_note').value.trim(),status:'Unpaid',by:state.me.name});
+ job.notes=job.notes||[];job.notes.push({date:today(),by:state.me.name,text:`Invoice ${job.invoices.at(-1).no} raised: ${naira(a)} (${$('#iv_type').value})`});
+ await saveJob(job);closeModal();openInvoice(job.invoices.length-1)}
+function payInvoiceForm(i){const job=curJob(),iv=job.invoices[i];openModal(`<h2>Mark ${esc(iv.no)} as paid</h2><p class="mut">Records a client payment of <b>${naira(iv.amount)}</b> and creates its receipt.</p>
+ <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px"><div><label>Date received</label><input id="pi_date" type="date" value="${today()}"></div><div><label>Amount received (₦)</label><input id="pi_amt" type="number" step="any" value="${iv.amount}"></div></div>
+ <label>Method</label><select id="pi_method">${['Bank transfer','POS','Cash','Cheque'].map(o=>`<option>${o}</option>`).join('')}</select>
+ <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn ok" onclick="payInvoice(${i})">Record payment</button></div>`)}
+async function payInvoice(i){const job=curJob(),iv=job.invoices[i],a=+$('#pi_amt').value,d=$('#pi_date').value||today();if(!a)return toast('Enter the amount');
+ job.payments.push({id:uid(),receiptNo:'ZH-'+d.replace(/-/g,'').slice(2)+'-'+uid().slice(0,4).toUpperCase(),date:d,amount:a,method:$('#pi_method').value,note:`${iv.type} — invoice ${iv.no}`,invoiceNo:iv.no});
+ iv.paidAmount=(+iv.paidAmount||0)+a;if(iv.paidAmount>=iv.amount){iv.status='Paid';iv.paidOn=d}else iv.status='Part paid';
+ await saveJob(job);closeModal();toast('Payment recorded');openReceipt(job.payments.length-1)}
+async function delInvoice(i){if(!confirm('Delete this invoice? Payments already recorded are kept.'))return;const job=curJob();job.invoices.splice(i,1);await saveJob(job)}
+function invoicesBlock(job){const L=job.invoices||[],t=today();
+ const pill=iv=>{const od=iv.status!=='Paid'&&iv.due<t;const st=od?'Overdue':iv.status;const c=st==='Paid'?'background:rgba(63,176,138,.17);color:#86dcbc':st==='Overdue'?'background:rgba(255,138,125,.14);color:var(--bad)':'background:rgba(240,180,92,.15);color:#f3c47a';return`<span class="flag" style="${c}">${st}</span>`};
+ return`<h3>Invoices</h3>${L.length?`<table>${L.map((iv,i)=>`<tr><td class="sm"><b>${esc(iv.no)}</b><div class="mut">${esc(iv.type)} · due ${fmtD(iv.due)}</div></td><td class="sm" style="text-align:right"><b>${naira(iv.amount)}</b><div>${pill(iv)}</div></td>
+ <td style="white-space:nowrap;text-align:right"><button class="btn sec sm" onclick="openInvoice(${i})">View</button> ${iv.status!=='Paid'?`<button class="btn sm" onclick="payInvoiceForm(${i})">Mark paid</button>`:''} ${isAdmin()?`<a class="sm" href="#" onclick="delInvoice(${i});return false">✕</a>`:''}</td></tr>`).join('')}</table>`:'<p class="sm mut" style="margin:0">No invoices yet.</p>'}
+ <button class="btn sec sm" style="margin-top:8px" onclick="invoiceForm()">+ New invoice</button>`}
+function invoiceHTML(job,i){const S=state.settings,iv=job.invoices[i],c=job.client,q=+job.data.quoteFinal||0;
+ const paid=job.payments.filter(p=>p.date<=iv.date&&p.invoiceNo!==iv.no).reduce((t,p)=>t+(+p.amount||0),0),bal=q?Math.max(0,q-paid):null;
+ const contact=[S.companyAddress,S.companyPhone,S.companyEmail].filter(Boolean).map(esc).join(' · ');
+ const bank=S.bankAccountNumber?`<div class="bank"><div class="k">Pay by bank transfer</div><table>${S.bankName?`<tr><td class="l">Bank</td><td><b>${esc(S.bankName)}</b></td></tr>`:''}${S.bankAccountName?`<tr><td class="l">Account name</td><td><b>${esc(S.bankAccountName)}</b></td></tr>`:''}<tr><td class="l">Account number</td><td><b style="font-size:17px;letter-spacing:.04em">${esc(S.bankAccountNumber)}</b></td></tr><tr><td class="l">Reference</td><td><b>${esc(iv.no)}</b></td></tr></table></div>`:'';
+ const status=iv.status==='Paid'?`<div class="stamp">PAID ${fmtD(iv.paidOn)}</div>`:'';
+ const wa=`Hello ${c.name},\n\nPlease find your Zbom Home invoice ${iv.no} for ${itemsText(job.items)}.\n\n${iv.type}: ${naira(iv.amount)}\nDue by: ${fmtD(iv.due)}${S.bankAccountNumber?`\n\nBank: ${S.bankName||''}\nAccount name: ${S.bankAccountName||''}\nAccount number: ${S.bankAccountNumber}\nReference: ${iv.no}`:''}\n\nThank you,\n${job.managerName}\nZbom Home`;
+ return`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Invoice ${iv.no} · ${esc(c.name)}</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{margin:0;background:#e9edf1;font:14px/1.5 Arial,Helvetica,sans-serif;color:#1b2430}
+.sheet{max-width:780px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.12);position:relative}
+.top{background:#16212d;color:#fff;padding:26px 32px;display:flex;justify-content:space-between;align-items:center;gap:20px}
+.brand{display:flex;align-items:center;gap:12px}.mk{width:42px;height:42px;border-radius:12px;background:#d6eaf8;color:#13202c;display:grid;place-items:center;font-weight:800;font-size:20px}
+.brand b{font-size:20px;letter-spacing:.06em;display:block}.brand small{color:#a9c2d6;font-size:12px}
+.rt{text-align:right}.rt .t{font-size:22px;letter-spacing:.22em;color:#a9d7f5;font-weight:700}.rt .n{font-size:15px;font-weight:700;margin-top:2px}
+.body{padding:26px 32px}.meta{display:grid;grid-template-columns:1.3fr 1fr;gap:24px;margin-bottom:20px}
+.k{font-size:11.5px;color:#5d6b78;text-transform:uppercase;letter-spacing:.08em;font-weight:700;margin-bottom:4px}
+.dates td{padding:3px 0;border:0}table{width:100%;border-collapse:collapse}td,th{padding:9px 8px;border-bottom:1px solid #edf1f4;text-align:left;vertical-align:top}
+th{font-size:11.5px;color:#5d6b78;text-transform:uppercase;letter-spacing:.06em;background:#f2f6fa}td.l{color:#5d6b78;font-size:13px;width:40%;padding-left:0}
+.items td:last-child,.items th:last-child{text-align:center;width:70px}
+.sum{width:52%;margin-left:auto;margin-top:16px}.sum td{padding:7px 0}.sum td:last-child{text-align:right}
+.due{display:flex;justify-content:space-between;align-items:center;background:#16212d;color:#fff;border-radius:12px;padding:16px 22px;margin-top:18px}
+.due .v{font-size:28px;font-weight:700}.due small{color:#a9c2d6}
+.bank{border:1px dashed #9fb3c4;border-radius:12px;padding:14px 18px;margin-top:18px}.bank td{border:0;padding:3px 0}
+.note{margin-top:14px;font-size:13px;color:#3a4856}
+.stamp{position:absolute;top:430px;left:60px;transform:rotate(-12deg);border:3px solid #2f7d4f;color:#2f7d4f;font-weight:800;font-size:22px;letter-spacing:.12em;padding:6px 14px;border-radius:8px;opacity:.85}
+.foot{background:#f5f7f9;padding:16px 32px;font-size:12px;color:#5d6b78;text-align:center}
+.bar{max-width:780px;margin:0 auto 24px;display:flex;gap:10px;justify-content:flex-end;padding:0 4px}
+.bar a,.bar button{font:600 13px Arial;border:0;border-radius:99px;padding:10px 18px;cursor:pointer;text-decoration:none}.p{background:#16212d;color:#fff}.w2{background:#25d366;color:#06301a}
+@media print{body{background:#fff}.sheet{box-shadow:none;margin:0;border-radius:0}.bar{display:none}.top,.due,th,.foot{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>
+<div class="sheet">${status}<div class="top"><div class="brand"><div class="mk">Z</div><div><b>ZBOM HOME</b><small>Kitchens · Wardrobes · Doors</small></div></div><div class="rt"><div class="t">INVOICE</div><div class="n">${esc(iv.no)}</div></div></div>
+<div class="body"><div class="meta"><div><div class="k">Bill to</div><b style="font-size:16px">${esc(c.name)}</b><br>${c.address?esc(c.address)+'<br>':''}${c.phone?esc(c.phone)+'<br>':''}${c.email?esc(c.email):''}</div>
+<div><table class="dates"><tr><td class="l">Invoice date</td><td><b>${fmtD(iv.date)}</b></td></tr><tr><td class="l">Due date</td><td><b>${fmtD(iv.due)}</b></td></tr><tr><td class="l">Client manager</td><td>${esc(job.managerName)}</td></tr></table></div></div>
+<table class="items"><tr><th>Item</th><th>Description</th><th>Qty</th></tr>${(job.items||[]).map(it=>`<tr><td><b>${esc(ITEM_TYPES[it.type]||it.type)}</b></td><td>${esc(it.desc||'—')}</td><td>${it.qty||1}</td></tr>`).join('')}
+<tr><td colspan="3" style="color:#5d6b78;font-size:12.5px">Supply and installation, manufactured by Zbom HQ.</td></tr></table>
+${q?`<table class="sum"><tr><td class="l">Contract value</td><td>${naira(q)}</td></tr><tr><td class="l">Paid before this invoice</td><td>${naira(paid)}</td></tr><tr><td class="l"><b>Balance on contract</b></td><td><b>${naira(bal)}</b></td></tr></table>`:''}
+<div class="due"><div><small>${esc(iv.type)} · due by ${fmtD(iv.due)}</small><div style="font-size:13px;color:#d6eaf8">${nairaWords(iv.amount)}</div></div><div class="v">${naira(iv.amount)}</div></div>
+${bank}${iv.note?`<div class="note"><b>Note:</b> ${esc(iv.note)}</div>`:''}</div>
+<div class="foot">Thank you for choosing Zbom Home.${contact?'<br>'+contact:''}</div></div>
+<div class="bar"><a class="w2" target="_blank" href="https://wa.me/${waNum(c.phone)}?text=${encodeURIComponent(wa)}">Send on WhatsApp</a><button class="p" onclick="window.print()">Print / Save as PDF</button></div></body></html>`}
+function openInvoice(i){const job=curJob();const w=window.open('','_blank');if(!w)return toast('Allow pop-ups to open the invoice');w.document.open();w.document.write(invoiceHTML(job,i));w.document.close()}
+
+/* ======================= CLIENT LOGINS ======================= */
+const CLIENT_DOMAIN='clients.zbomhome.ng';
+function authEmail(u){u=String(u||'').trim();if(u.includes('@'))return u.toLowerCase();const m=u.match(/^(.*?)(?:-(\d{1,2}))?$/);return waNum(m[1])+(m[2]?'-'+m[2]:'')+'@'+CLIENT_DOMAIN}
+function genPw(){const a='ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';const r=crypto.getRandomValues(new Uint8Array(8));return'Zb-'+Array.from(r,b=>a[b%a.length]).join('')}
+const siteLink=()=>location.origin+location.pathname;
+function clientLoginBlock(job){const L=job.clientLogin;
+ return`<h3>Client login</h3>${L?`<p class="sm" style="margin:0">Username <b>${esc(L.username)}</b> · created ${fmtD(L.createdAt)} by ${esc(L.by)}</p><p class="sm mut" style="margin:4px 0 0">Forgotten password? Create a new login — the old one stops working.</p>
+ <button class="btn sec sm" style="margin-top:8px" onclick="createClientLogin()">Create new login</button>`
+ :`<p class="sm mut" style="margin:0">The client can sign in to see their dashboard, invoices and receipts.</p><button class="btn sm" style="margin-top:8px" onclick="createClientLogin()">Create client login</button>`}`}
+async function createClientLogin(){const job=curJob(),c=job.client;const n=job.clientLogin?(+job.clientLogin.n||1)+1:1;
+ let user=(c.phone||'').replace(/\s/g,'');if(!user&&c.email)user=c.email.trim().toLowerCase();if(!user)return toast('Add the client’s phone number first (Edit)');
+ if(n>1){if(user.includes('@')){const[a,b]=user.split('@');user=`${a}+${n}@${b}`}else user=`${user}-${n}`}
+ if(job.clientLogin&&!confirm(`Create a new login for ${c.name}? Their current login (${job.clientLogin.username}) will stop working.`))return;
+ const pw=genPw(),email=authEmail(user);let cuid;toast('Creating login…');
+ try{if(DB.mode==='fb'){const sec=firebase.apps.find(a=>a.name==='clientmaker')||firebase.initializeApp(FIREBASE_CONFIG,'clientmaker');
+   const cred=await sec.auth().createUserWithEmailAndPassword(email,pw);cuid=cred.user.uid;
+   await sec.firestore().collection('users').doc(cuid).set({name:c.name,role:'client',email,username:user,jobId:job.id});await sec.auth().signOut()}
+  else{cuid='client-'+uid();local.d.users[cuid]={name:c.name,role:'client',email,username:user,pw,jobId:job.id};local.save()}}
+ catch(e){return toast(e.code==='auth/email-already-in-use'?'That username already has a login — try “Create new login”.':(e.message||'Could not create login').replace('Firebase: ',''))}
+ job.clientUids=[cuid];job.clientLogin={username:user,createdAt:today(),by:state.me.name,n};job.notes=job.notes||[];job.notes.push({date:today(),by:state.me.name,text:`Client login created (${user})`});
+ await saveJob(job);showClientCreds(user,pw)}
+function showClientCreds(user,pw){const job=curJob(),c=job.client;
+ const msg=`Hello ${c.name},\n\nYou can now follow your Zbom Home order online — progress, timeline, invoices and receipts.\n\nLink: ${siteLink()}\nChoose “Client”, then sign in with:\nUsername: ${user}\nPassword: ${pw}\n\nYou can change your password after signing in.\n\n${job.managerName}\nZbom Home`;
+ openModal(`<h2>Client login created</h2><p class="mut">Share these with ${esc(c.name)}. The password is shown only now.</p>
+ <div class="note" style="font-size:14px;line-height:1.9">Link: <b>${esc(siteLink())}</b><br>Username: <b>${esc(user)}</b><br>Password: <b style="font-family:monospace;font-size:16px">${esc(pw)}</b></div>
+ <div class="row" style="margin-top:14px"><button class="btn sec" onclick="closeModal()">Done</button><span class="sp"></span><button class="btn sec" onclick="navigator.clipboard?.writeText(${esc(JSON.stringify(msg))});toast('Copied')">Copy</button>
+ ${c.phone?`<a class="btn ok" target="_blank" href="https://wa.me/${waNum(c.phone)}?text=${encodeURIComponent(msg)}">Send on WhatsApp</a>`:''}</div>`)}
+async function clientLogin(){const u=$('#c_user').value.trim(),p=$('#c_pass').value;if(!u||!p)return toast('Enter your username and password');
+ if(DB.mode==='fb'){try{await auth.signInWithEmailAndPassword(authEmail(u),p)}catch(e){toast('Wrong username or password')}return}
+ const e=authEmail(u),hit=Object.entries(local.d.users).find(([,o])=>o.role==='client'&&o.email===e&&o.pw===p);if(!hit)return toast('Wrong username or password');
+ const me={uid:hit[0],name:hit[1].name,role:'client'};localStorage.setItem(LS+'.me',JSON.stringify(me));state.me=me;clientBoot()}
+async function clientBoot(){let docs=[];try{if(DB.mode==='fb')docs=(await db.collection('tracking').where('clientUids','array-contains',state.me.uid).get()).docs.map(d=>({id:d.id,...d.data()}));
+ else docs=Object.entries(local.d.tracking).filter(([,o])=>(o.clientUids||[]).includes(state.me.uid)).map(([id,o])=>({id,...o}))}catch(e){docs=[]}
+ state.clientTracks=docs;if(docs.length===1){state.track=docs[0];return renderTrack()}
+ applyBg();$('#app').innerHTML=`<main style="max-width:760px;margin:0 auto"><div class="row" style="padding:4px 0 20px"><div class="brand" style="padding:0"><div class="mk">Z</div><div>Zbom Home<small>Client dashboard</small></div></div><span class="sp"></span><button class="btn sec sm" onclick="logout()">Sign out</button></div>
+ <h1>Hello ${esc((state.me.name||'').split(' ').filter(w=>!/\.$/.test(w))[0]||'')} 👋</h1>${docs.length?`<p class="mut">Choose a project:</p>${docs.map((d,i)=>`<div class="jcard" style="display:block" onclick="state.track=state.clientTracks[${i}];renderTrack()"><b>${esc(itemsText(d.items))}</b><div class="sm mut">${esc(STAGES[d.stage]?.n||'Completed')}</div></div>`).join('')}`
+ :'<div class="card empty">Your project isn’t linked to this login yet. Please contact your Zbom Home client manager.</div>'}</main>`}
+function changePwForm(){openModal(`<h2>Change password</h2><label>New password</label><input id="np1" type="password"><label>Repeat new password</label><input id="np2" type="password">
+ <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="changePw()">Save</button></div>`)}
+async function changePw(){const a=$('#np1').value,b=$('#np2').value;if(a.length<6)return toast('Use at least 6 characters');if(a!==b)return toast('Passwords don’t match');
+ try{if(DB.mode==='fb')await auth.currentUser.updatePassword(a);else{local.d.users[state.me.uid].pw=a;local.save()}closeModal();toast('Password changed')}
+ catch(e){toast(e.code==='auth/requires-recent-login'?'Please sign out and in again, then retry':'Could not change password')}}
 
 /* ======================= ACTIONS ======================= */
 function jobForm(id){const j=id?state.jobs.find(x=>x.id===id):null;const c=j?j.client:{};state.formItems=JSON.parse(JSON.stringify(j?j.items:[{type:'kitchen',desc:'',qty:1}]));
- const mgrs=state.users.length?state.users:[{id:state.me.uid,name:state.me.name}];
+ const staff=state.users.filter(u=>u.role!=='client');const mgrs=staff.length?staff:[{id:state.me.uid,name:state.me.name}];
  openModal(`<h2>${j?'Edit client & items':'New walk-in client'}</h2>
  <label>Client name *</label><input id="c_name" value="${esc(c.name)}"><div class="grid" style="grid-template-columns:1fr 1fr;gap:10px"><div><label>Phone *</label><input id="c_phone" value="${esc(c.phone)}"></div><div><label>Email</label><input id="c_email" type="email" value="${esc(c.email)}"></div></div>
  <label>Site address</label><input id="c_address" value="${esc(c.address)}">
@@ -771,8 +943,8 @@ function payForm(kind){const job=curJob(),hq=kind==='hqPayments';openModal(`<h2>
  <label>Note</label><input id="p_note" placeholder="${hq?'e.g. 50% deposit to HQ':'e.g. Balance before installation'}">
  <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="savePay('${kind}')">Save</button></div>`)}
 async function savePay(kind){const job=curJob(),a=+$('#p_amt').value;if(!a)return toast('Enter an amount');job[kind]=job[kind]||[];
- job[kind].push({date:$('#p_date').value||today(),amount:a,note:$('#p_note').value.trim(),method:$('#p_method')?.value||'',rate:$('#p_rate')?+$('#p_rate').value||'':''});
- await saveJob(job);closeModal();toast('Payment recorded')}
+ const pd=$('#p_date').value||today();job[kind].push({id:uid(),receiptNo:kind==='payments'?'ZH-'+pd.replace(/-/g,'').slice(2)+'-'+uid().slice(0,4).toUpperCase():'',date:pd,amount:a,note:$('#p_note').value.trim(),method:$('#p_method')?.value||'',rate:$('#p_rate')?+$('#p_rate').value||'':''});
+ await saveJob(job);closeModal();toast('Payment recorded');if(kind==='payments'&&confirm('Open the receipt for this payment?'))openReceipt(job.payments.length-1)}
 async function delPay(kind,i){if(!confirm('Delete this payment?'))return;const job=curJob();job[kind].splice(i,1);await saveJob(job)}
 async function addNote(){const t=$('#noteIn').value.trim();if(!t)return;const job=curJob();job.notes=job.notes||[];job.notes.push({date:today(),by:state.me.name,text:t});await saveJob(job)}
 async function delJob(){const job=curJob();if(!confirm(`Delete ${job.client.name}'s job permanently?`))return;await DB.del('jobs',job.id);await DB.del('tracking',job.id);
@@ -830,39 +1002,73 @@ async function loadSamples(){const me=state.me;const mk=(name,phone,items,target
 
 /* ======================= LOGIN ======================= */
 function renderLogin(){const demo=DB.mode==='demo';
- $('#app').innerHTML=`<div class="login"><div class="card"><div class="brand" style="padding:0 0 10px"><div class="mk">Z</div><div>Zbom Home<small>Client Tracker</small></div></div><p class="mut">Client journey, orders, production, shipping, installation & commission.</p>
+ $('#app').innerHTML=`<div class="login"><div class="card"><div class="brand" style="padding:0 0 10px"><div class="mk">Z</div><div>Zbom Home<small>Client Tracker</small></div></div><div class="chips" style="margin:4px 0 6px"><span class="chip ${state.loginAs!=='client'?'on':''}" onclick="state.loginAs='staff';renderLogin()">Staff</span><span class="chip ${state.loginAs==='client'?'on':''}" onclick="state.loginAs='client';renderLogin()">Client</span></div>
+ ${state.loginAs==='client'?`<p class="mut">Sign in to follow your order, timeline, invoices and receipts.</p><label>Phone number or email</label><input id="c_user" placeholder="e.g. 08031234567"><label>Password</label><input id="c_pass" type="password" onkeydown="if(event.key==='Enter')clientLogin()">
+ <button class="btn acc" style="width:100%;margin-top:14px" onclick="clientLogin()">Sign in</button><p class="sm mut" style="text-align:center">Your client manager gives you your login details.</p>`:`<p class="mut">Client journey, orders, production, shipping, installation & commission.</p>
  ${demo?`<div class="note">Demo mode — data is saved in this browser only. Add your Firebase config in the file to share it across the team.</div>
  <label>Your name</label><input id="l_name" placeholder="e.g. Tolu"><label>Role</label><select id="l_role"><option value="admin">Admin</option><option value="manager">Client manager</option></select>
  <button class="btn acc" style="width:100%;margin-top:14px" onclick="demoLogin()">Enter</button>`
  :`${state.authMode==='up'?`<label>Full name</label><input id="l_name">`:''}<label>Email</label><input id="l_email" type="email"><label>Password</label><input id="l_pass" type="password" onkeydown="if(event.key==='Enter')fbLogin()">
  <button class="btn acc" style="width:100%;margin-top:14px" onclick="fbLogin()">${state.authMode==='up'?'Create account':'Sign in'}</button>
- <p class="sm" style="text-align:center"><a href="#" onclick="state.authMode=state.authMode==='up'?'in':'up';renderLogin();return false">${state.authMode==='up'?'Have an account? Sign in':'New client manager? Create an account'}</a>${state.authMode==='in'?` · <a href="#" onclick="resetPw();return false">Forgot password</a>`:''}</p>`}</div></div>`}
+ <p class="sm" style="text-align:center"><a href="#" onclick="state.authMode=state.authMode==='up'?'in':'up';renderLogin();return false">${state.authMode==='up'?'Have an account? Sign in':'New client manager? Create an account'}</a>${state.authMode==='in'?` · <a href="#" onclick="resetPw();return false">Forgot password</a>`:''}</p>`}`}</div></div>`}
 async function demoLogin(){const n=$('#l_name').value.trim();if(!n)return toast('Enter your name');const me={uid:'demo-'+n.toLowerCase().replace(/[^a-z0-9]+/g,'-'),name:n,role:$('#l_role').value};
  await DB.set('users',me.uid,{name:me.name,role:me.role,email:''});localStorage.setItem(LS+'.me',JSON.stringify(me));state.me=me;await boot()}
 let pendingName='';
 async function fbLogin(){const e=$('#l_email').value.trim(),p=$('#l_pass').value;try{if(state.authMode==='up'){pendingName=$('#l_name').value.trim();if(!pendingName)return toast('Enter your name');await auth.createUserWithEmailAndPassword(e,p)}else await auth.signInWithEmailAndPassword(e,p)}catch(err){toast(err.message.replace('Firebase: ',''))}}
 async function resetPw(){const e=$('#l_email').value.trim();if(!e)return toast('Enter your email first');try{await auth.sendPasswordResetEmail(e);toast('Reset email sent')}catch(err){toast(err.message)}}
-async function logout(){if(DB.mode==='fb'){if(unsub)unsub();await auth.signOut()}else{localStorage.removeItem(LS+'.me');state.me=null;state.jobs=[];render()}}
+async function logout(){state.track=null;state.clientTracks=null;if(DB.mode==='fb'){if(unsub)unsub();await auth.signOut()}else{localStorage.removeItem(LS+'.me');state.me=null;state.jobs=[];render()}}
 
 /* ======================= CLIENT TRACKING PAGE ======================= */
-async function renderTrack(){const t=state.track;setTimeout(applyBg,0);const job={...t,data:t.data||{},items:t.items||[],client:t.client||{}};state.settings={...DEFAULTS,...(t.settings||{})};
+function trackJob(){const t=state.track;return{...t,data:t.data||{},items:t.items||[],client:t.client||{},log:t.log||[],payments:t.payments||[],invoices:t.invoices||[]}}
+function clientDoc(kind,i){const job=trackJob();let h=kind==='r'?receiptHTML(job,i):invoiceHTML(job,i);h=h.replace(/<a class="w2"[^>]*>Send on WhatsApp<\/a>/,'');
+ const w=window.open('','_blank');if(!w)return alert('Please allow pop-ups to view this document');w.document.open();w.document.write(h);w.document.close()}
+async function renderTrack(){const t=state.track;state.settings={...DEFAULTS,...(t.settings||{})};setTimeout(applyBg,0);const job=trackJob(),S=state.settings,td=today();
  const groups=[['Design',I.quote],['Order confirmed',I.production],['Production',I.shipping],['Shipping',I.check],['Arrival & check',I.install],['Installation',I.done],['Complete',I.done+1]];
  let prev=0;const steps=groups.map(([l,end])=>{const c=job.stage>=end?'d':job.stage>=prev?'c':'';prev=end;return`<div class="${c}">${l}</div>`}).join('');
- $('#app').innerHTML=`<main style="max-width:780px;margin:0 auto"><div class="brand" style="padding:6px 0 26px"><div class="mk">Z</div><div>Zbom Home<small>Order tracking</small></div></div>
- <h1>Hello ${esc(job.client.name)} 👋</h1><p class="mut">Here's where your order is: ${esc(itemsText(job.items))}</p>
- <div class="card"><div class="cstep">${steps}</div>${vizPanel(job)}</div>
- ${(t.photos||[]).length?`<div class="card" style="margin-top:14px"><h2>From the production floor</h2><div class="photos">${t.photos.map(p=>`<img src="${p}" onclick="window.open().document.write('<img src=&quot;'+this.src+'&quot; style=&quot;max-width:100%&quot;>')">`).join('')}</div></div>`:''}
- <p class="sm mut" style="margin-top:14px">Questions? Contact your client manager${t.managerName?`, <b>${esc(t.managerName)}</b>`:''}${t.managerPhone?` on <a href="tel:${esc(t.managerPhone)}">${esc(t.managerPhone)}</a>`:''}. Last updated ${fmtD((t.updatedAt||'').slice(0,10))}.</p></main>`}
+ const curGroup=(groups.find(([,end])=>job.stage<end)||groups[groups.length-1])[0];
+ const ef=estFinish(job),segs=ganttSegs(job),next=segs.filter(s=>s.state!=='done');
+ const money=t.money!==false,q=+job.data.quoteFinal||0,paid=sum(job.payments),bal=Math.max(0,q-paid),pct=q?Math.min(100,Math.round(paid/q*100)):0;
+ const openInv=job.invoices.filter(v=>v.status!=='Paid').sort((a,b)=>a.due<b.due?-1:1)[0];
+ const first=job.client.first||job.client.name||'there',mp=t.managerPhone;
+ const fresh=!state._tdone;state._tdone=1;
+ const designs=['design1','design2','design3'].map((k,i)=>[i+1,job.data[k]]).filter(([,u])=>/^https?:\/\//i.test(u||''));
+ const pill=v=>{const od=v.status!=='Paid'&&v.due<td,st=od?'Overdue':v.status;return`<span class="flag" style="${st==='Paid'?'background:rgba(63,176,138,.17);color:#86dcbc':st==='Overdue'?'background:rgba(255,138,125,.14);color:var(--bad)':'background:rgba(240,180,92,.15);color:#f3c47a'}">${st}</span>`};
+ const contact=[S.companyAddress,S.companyPhone,S.companyEmail].filter(Boolean).map(esc).join(' · ');
+ $('#app').innerHTML=`<main class="${fresh?'anim':''}" style="max-width:1180px;margin:0 auto">
+ <div class="row" style="padding:4px 0 20px"><div class="brand" style="padding:0"><div class="mk">Z</div><div>Zbom Home<small>Client dashboard</small></div></div><span class="sp"></span>
+  ${state.me&&state.me.role==='client'?`${(state.clientTracks||[]).length>1?`<button class="btn sec sm" onclick="state.track=null;clientBoot()">All projects</button>`:''}<button class="btn sec sm" onclick="changePwForm()">Change password</button><button class="btn sec sm" onclick="logout()">Sign out</button>`:''}
+  ${t.managerName?`<div class="userchip"><div class="av">${esc(initials(t.managerName))}</div><div><b>${esc(t.managerName)}</b><span>Your client manager</span></div></div>
+  ${mp?`<a class="iconbtn" title="Call" href="tel:${esc(mp)}">${ic('phone',18)}</a><a class="iconbtn" title="WhatsApp" target="_blank" href="https://wa.me/${waNum(mp)}?text=${encodeURIComponent('Hello '+t.managerName+', this is '+(job.client.name||'')+' about my Zbom Home order.')}">${ic('chat',18)}</a>`:''}`:''}</div>
+ <div><h1>Hello ${esc(first)} 👋</h1><p class="mut" style="margin-top:0">Your Zbom Home order: ${esc(itemsText(job.items))}</p></div>
+ <div class="card"><div class="dgrid">
+  <div class="tile"><div class="l">Current stage</div><div class="v" style="font-size:24px">${esc(curGroup)}</div><div class="sm mut">${(STAGES[job.stage]?.n||'Project complete')!==curGroup?esc(STAGES[job.stage]?.n||'Project complete'):'&nbsp;'}</div></div>
+  <div class="tile"><div class="l">${job.stage>=I.done?'Completed':'Estimated completion'}</div><div class="v" style="font-size:24px">${job.stage>=I.done?fmtD(job.data.completedOn):ef?fmtD(ef):'To be confirmed'}</div><div class="sm mut">${job.stage>=I.done?'Thank you for choosing Zbom Home':ef?'Installation finish, based on the current plan':'Dates are set once your order is confirmed'}</div></div>
+  ${money&&q?`<div class="tile"><div class="l">Paid so far</div><div class="v" style="font-size:24px">${naira(paid)}</div><div class="row" style="flex-wrap:nowrap;margin-top:6px"><div class="bar sp"><i style="width:${pct}%"></i></div><span class="sm mut">${pct}%</span></div></div>
+  <div class="tile"><div class="l">${openInv?'Next payment due':'Balance'}</div><div class="v" style="font-size:24px">${openInv?naira(openInv.amount-(+openInv.paidAmount||0)):bal?naira(bal):'Fully paid ✓'}</div><div class="sm mut">${openInv?`${esc(openInv.type)} · due ${fmtD(openInv.due)}`:bal?`of ${naira(q)} contract value`:`Contract value ${naira(q)}`}</div></div>`
+  :`<div class="tile"><div class="l">Items</div><div class="v" style="font-size:24px">${job.items.reduce((a,i)=>a+(+i.qty||1),0)}</div><div class="sm mut">${esc(itemsText(job.items))}</div></div><div class="tile"><div class="l">Last updated</div><div class="v" style="font-size:24px">${fmtD((t.updatedAt||'').slice(0,10))}</div></div>`}
+ </div></div>
+ <div class="two" style="margin-top:16px"><div class="card tilt" style="position:relative"><div class="cstep">${steps}</div>${vizPanel(job)}</div>
+  <div class="grid"><div class="card"><h2>What happens next</h2>${job.stage>=I.done?'<p class="mut">Your project is complete. Enjoy your new space!</p>':next.length?`<div class="feed">${next.map(s=>`<div class="it"><div class="av sm" style="background:${s.state==='cur'?'linear-gradient(180deg,#a9d7f5,#5aa9e6)':'rgba(255,255,255,.12)'};color:${s.state==='cur'?'#13202c':'#c8d4df'}">${s.state==='cur'?'●':'○'}</div><div class="sp"><b>${GPH[s.k]}</b><div class="sm mut">${s.state==='cur'?'In progress':'Planned'}${s.pe?` · expected by ${fmtD(s.pe)}`:''}</div></div></div>`).join('')}</div>`:'<p class="mut">Your client manager will confirm the next steps.</p>'}</div>
+  ${designs.length?`<div class="card"><h2>Your designs</h2>${designs.map(([n,u])=>`<a class="btn sec sm" style="margin:0 6px 6px 0" target="_blank" href="${esc(u)}">Design ${n}</a>`).join('')}</div>`:''}</div></div>
+ <div style="margin-top:16px">${jobGantt(job)}</div>
+ ${money&&(job.invoices.length||job.payments.length)?`<div class="card" style="margin-top:16px"><h2>Payments & documents</h2><div class="two" style="gap:24px">
+  <div><h3 style="margin-top:0">Invoices</h3>${job.invoices.length?`<table>${job.invoices.map((v,i)=>`<tr><td class="sm"><b>${esc(v.no)}</b><div class="mut">${esc(v.type)} · due ${fmtD(v.due)}</div></td><td class="sm" style="text-align:right"><b>${naira(v.amount)}</b><div>${pill(v)}</div></td><td style="text-align:right"><button class="btn sec sm" onclick="clientDoc('i',${i})">View</button></td></tr>`).join('')}</table>`:'<p class="sm mut">No invoices yet.</p>'}</div>
+  <div><h3 style="margin-top:0">Payments received</h3>${job.payments.length?`<table>${job.payments.map((p,i)=>`<tr><td class="sm">${fmtD(p.date)}<div class="mut">${esc(p.note||'Payment')}</div></td><td class="sm" style="text-align:right"><b>${naira(p.amount)}</b></td><td style="text-align:right"><button class="btn sec sm" onclick="clientDoc('r',${i})">Receipt</button></td></tr>`).join('')}</table>`:'<p class="sm mut">No payments yet.</p>'}</div></div>
+  ${S.bankAccountNumber&&openInv?`<div class="note" style="margin-top:14px">Pay by bank transfer: <b>${esc(S.bankName||'')}</b> · ${esc(S.bankAccountName||'')} · <b>${esc(S.bankAccountNumber)}</b> · Reference <b>${esc(openInv.no)}</b></div>`:''}</div>`:''}
+ ${(t.photos||[]).length?`<div class="card" style="margin-top:16px"><h2>From the production floor</h2><div class="photos">${t.photos.map(p=>`<img src="${p}" onclick="window.open().document.write('<img src=&quot;'+this.src+'&quot; style=&quot;max-width:100%&quot;>')">`).join('')}</div></div>`:''}
+ <p class="sm mut" style="margin-top:18px;text-align:center">Questions? Contact ${t.managerName?`<b>${esc(t.managerName)}</b>`:'your client manager'}${mp?` on <a href="tel:${esc(mp)}">${esc(mp)}</a>`:''}.${contact?`<br>Zbom Home · ${contact}`:''}<br>Last updated ${fmtD((t.updatedAt||'').slice(0,10))}.</p></main>`;
+ bindTilt();document.querySelectorAll('.gwrap[data-tx]').forEach(w=>{const tx=+w.dataset.tx,lab=w.querySelector('.glab')?.offsetWidth||0;w.scrollLeft=Math.max(0,tx+lab-w.clientWidth*.6)})}
 
 /* ======================= START ======================= */
 document.querySelector('#bgv source')?.addEventListener('error',()=>{const v=document.getElementById('bgv');v.dataset.failed=1;applyBg()});
 (async function start(){const tid=new URLSearchParams(location.search).get('track');
  try{if(DB.mode==='fb')await initFirebase();else local.load()}catch(e){$('#app').innerHTML='<div class="card login">Could not connect to Firebase. Check your internet connection and config.</div>';return}
  if(tid){const t=await DB.get('tracking',tid).catch(()=>null);if(!t||t.stage==null){$('#app').innerHTML='<main><div class="card empty"><h1>Tracking link not found</h1><p>Please contact your Zbom Home client manager.</p></div></main>';return}state.track=t;return renderTrack()}
- if(DB.mode==='fb'){auth.onAuthStateChanged(async u=>{if(!u){state.me=null;return render()}let p=await DB.get('users',u.uid);
+ if(DB.mode==='fb'){auth.onAuthStateChanged(async u=>{if(!u){state.me=null;state.track=null;return render()}let p=await DB.get('users',u.uid).catch(()=>null);
+  if((p&&p.role==='client')||(!p&&u.email.endsWith('@'+CLIENT_DOMAIN))){state.me={uid:u.uid,name:(p&&p.name)||'',role:'client'};return clientBoot()}
   if(!p){p={name:pendingName||u.email.split('@')[0],email:u.email,role:ADMIN_EMAILS.map(x=>x.toLowerCase()).includes(u.email.toLowerCase())?'admin':'manager'};try{await DB.set('users',u.uid,p)}catch(e){p.role='manager';await DB.set('users',u.uid,p)}}
   state.me={uid:u.uid,...p};await boot()})}
- else{const me=JSON.parse(localStorage.getItem(LS+'.me')||'null');if(me){state.me=me;await boot()}else render()}})();
+ else{const me=JSON.parse(localStorage.getItem(LS+'.me')||'null');if(me&&me.role==='client'){state.me=me;clientBoot()}else if(me){state.me=me;await boot()}else render()}})();
 </script>
 </body>
 </html>
