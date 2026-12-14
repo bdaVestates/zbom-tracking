@@ -1,0 +1,53 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function hasUser() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function myRole() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role; }
+    function isAdmin() { return hasUser() && myRole() == 'admin'; }
+    function isStaff() { return hasUser() && (myRole() == 'admin' || myRole() == 'manager'); }
+    function isFinance() { return isAdmin() || (isStaff() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('finance', false) == true); }
+
+    match /users/{uid} {
+      allow read: if isStaff() || (signedIn() && request.auth.uid == uid);
+      allow create: if signedIn() && request.auth.uid == uid &&
+        (request.resource.data.role in ['manager', 'client'] ||
+         (request.resource.data.role == 'admin' && request.auth.token.email == 'bda@vestatesng.com'));
+      allow update, delete: if isAdmin();
+    }
+
+    match /jobs/{id} {
+      allow read: if isAdmin() || (isStaff() && resource.data.managerUid == request.auth.uid);
+      allow create: if isAdmin() || (isStaff() && request.resource.data.managerUid == request.auth.uid);
+      allow update: if isAdmin() || (isStaff() && resource.data.managerUid == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    match /photos/{id} { allow read, write: if isStaff(); }
+
+    match /settings/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Money: costs & profit — only admin or staff ticked "Finance" in Team
+    match /costs/{id} { allow read, write: if isFinance(); }
+
+    // Phase 2: tasks and corporate partners
+    match /tasks/{id} { allow read, write: if isStaff(); }
+    match /partners/{id} { allow read, write: if isStaff(); }
+
+    match /tracking/{id} {
+      allow get: if true;
+      allow list: if signedIn() && request.auth.uid in resource.data.clientUids;
+      allow create, delete: if isStaff();
+      allow update: if isStaff() || (
+        signedIn() &&
+        resource.data.inviteOpen == true &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clientUids', 'inviteOpen', 'inviteClaimedAt']) &&
+        request.resource.data.clientUids == [request.auth.uid] &&
+        request.resource.data.inviteOpen == false
+      );
+    }
+  }
+}
